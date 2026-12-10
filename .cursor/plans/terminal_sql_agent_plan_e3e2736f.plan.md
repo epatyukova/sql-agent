@@ -4,31 +4,31 @@ overview: Plan for a local, read-only, multi-turn terminal SQL agent over a 2025
 todos:
   - id: setup-foundation
     content: "Set up project foundation: update pyproject.toml dependencies and tool configs (ruff, mypy, pytest markers, import-linter), generate uv.lock, add .gitignore, .env.example, scripts/check_secrets.py, and complete Makefile recipes (check-fast, evaluate, db-up/db-down)."
-    status: pending
+    status: completed
   - id: setup-pagila-db
     content: Create Docker Compose and reproducible Pagila initialization scripts with 2025 date-shifting (including payment range partitions) and a restricted pagila_readonly PostgreSQL role.
-    status: pending
+    status: completed
   - id: implement-core-validation
     content: Implement core typed models, config loading, SQL read-only AST validation (sqlglot), and unit tests (TDD).
-    status: pending
+    status: completed
   - id: implement-db-schema
     content: Implement PostgreSQL read-only execution (database.py), live schema introspection (schema.py), and unit tests.
-    status: pending
+    status: completed
   - id: implement-llm-formatting
     content: Implement Ollama structured-output LLM client (llm.py) tuned for ~3B models, terminal formatter (formatting.py), and unit tests.
-    status: pending
+    status: completed
   - id: implement-telemetry
     content: Expand telemetry.py with nested Langfuse observation types (agent, retriever, generation with token usage, guardrail, tool, span) and best-effort score/dataset helpers, with unit tests.
-    status: pending
+    status: completed
   - id: implement-agent-cli
     content: Implement multi-turn agent orchestrator (agent.py) with bounded repair retry, terminal REPL (cli.py / __main__.py), and unit tests.
-    status: pending
+    status: completed
   - id: implement-evals-acceptance
     content: Expand evals/cases.json and implement semantic offline evaluation runner (evaluation.py) with optional Langfuse dataset/score logging, plus unit and acceptance tests.
-    status: pending
+    status: completed
   - id: verify-end-to-end
     content: Verify end-to-end against Dockerized Pagila and optional Langfuse; run make verify and make evaluate; update .cursor/plans/ and .harness/workboard.json.
-    status: pending
+    status: completed
 isProject: false
 ---
 

@@ -1,13 +1,13 @@
 {
   "project": "sql-agent",
-  "stage": "implement",
+  "stage": "verify",
   "active_plan": ".cursor/plans/terminal_sql_agent_plan_e3e2736f.plan.md",
-  "status": "ready",
+  "status": "complete",
   "last_green": {
-    "command": "not run in attached checkout",
-    "result": "unknown",
-    "notes": "Harness was merged into the attached checkout; run make bootstrap before checks."
+    "command": "SQL_AGENT_REQUIRE_LIVE=1 make verify && make evaluate && make integrity",
+    "result": "passed",
+    "notes": "53 offline unit tests, 2 live acceptance tests, 6/6 live behavioral eval turns against Pagila PG18 + Ollama qwen2.5-coder:3b, ruff, mypy strict, import-linter, deptry, vulture, and secret scan all passed."
   },
-  "next": "Implement the first end-to-end terminal SQL-agent slice.",
-  "updated_by": "codex"
+  "next": "Optionally add LANGFUSE_PUBLIC_KEY and LANGFUSE_SECRET_KEY in .env and run make evaluate or make run to inspect live traces and scores in Langfuse.",
+  "updated_by": "agent"
 }

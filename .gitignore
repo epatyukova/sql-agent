@@ -1,43 +1,27 @@
-# Python
+# Python & uv
+.venv/
 __pycache__/
 *.py[cod]
-*.pyo
-*.so
+*$py.class
+*.egg-info/
+dist/
+build/
 
-# Virtual environments
-.venv/
-venv/
-env/
-.env/
-
-# Local configuration and secrets
-.env
-.env.*
-!.env.example
-
-# Test, coverage, and type-checker output
+# Test, lint & coverage caches
 .pytest_cache/
-.coverage
-.coverage.*
-htmlcov/
 .mypy_cache/
 .ruff_cache/
-.pyright/
+.coverage
+coverage.xml
+htmlcov/
+.mutmut-cache/
 
-# Build and packaging output
-build/
-dist/
-*.egg-info/
-.eggs/
+# Environment & secrets
+.env
+.env.local
+.env.*.local
 
-# Evaluation output
-eval-results/
-
-# IDE and editor files
-.idea/
-.vscode/
+# OS & editor artifacts
+.DS_Store
 *.swp
 *.swo
-
-# macOS
-.DS_Store
