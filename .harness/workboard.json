@@ -1,0 +1,13 @@
+{
+  "project": "sql-agent",
+  "stage": "implement",
+  "active_plan": ".cursor/plans/terminal_sql_agent_plan_e3e2736f.plan.md",
+  "status": "ready",
+  "last_green": {
+    "command": "not run in attached checkout",
+    "result": "unknown",
+    "notes": "Harness was merged into the attached checkout; run make bootstrap before checks."
+  },
+  "next": "Implement the first end-to-end terminal SQL-agent slice.",
+  "updated_by": "codex"
+}

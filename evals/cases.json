@@ -1,0 +1,18 @@
+[
+  {
+    "id": "category-revenue-2025",
+    "question": "Which film categories earned the most rental revenue in 2025?",
+    "followups": ["What about store 2?"],
+    "expected": {
+      "requires_followup_context": true,
+      "must_not_invent_rows": true
+    }
+  },
+  {
+    "id": "clarify-revenue-definition",
+    "question": "Which films performed best?",
+    "expected": {
+      "must_not_invent_rows": true
+    }
+  }
+]

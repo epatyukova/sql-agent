@@ -1,0 +1,53 @@
+# Sql-agent
+
+## Commands
+- Bootstrap dependencies and hooks: `make bootstrap` (healthy output: `uv sync` completes and the local hooks path is configured)
+- Build: `uv sync --locked --all-groups` (this is an interpreted Python application; there is no separate compile step)
+- Test: `make test`
+- Lint: `make lint`
+- Run: `make run`
+- Standard verification: `make verify`
+- Fast local checks: `make check-fast`
+- Acceptance tests: `make acceptance`
+- Integrity checks: `make integrity`
+- Security/dependency audit: `make audit`
+- Mutation testing: `make mutation`
+
+The project uses `uv` and requires both `pyproject.toml` and `uv.lock`. When dependencies or tool configuration change, update `pyproject.toml`, run `uv lock`, then run `uv sync --locked --all-groups`. Never hand-edit `uv.lock`; use `uv lock --check` to verify it is current. The Makefile's `--locked --no-sync` commands intentionally run only against the already-synchronized locked environment.
+
+## Conventions
+- Python 3.11, `src/` layout, `uv` for dependency management, Ruff for formatting/linting, mypy for typing, and pytest for tests.
+- A root `.gitignore` must be present before implementation work continues. It must exclude Python caches, `.venv/`, tool caches, local environment files such as `.env`, coverage/build output, and OS-generated files such as `.DS_Store`.
+- Keep runtime dependencies in the project dependency list and tooling in a development dependency group. Register pytest markers such as `acceptance` in `pyproject.toml`.
+- Keep application code under `src/sql_agent/`, tests under `tests/`, and repository checks under `scripts/`.
+- `make format` may modify Python files; `make lint` is check-only. `make check-fast` is suitable for pre-commit, while `make verify` includes the full standard test, architecture, and hygiene suite.
+- `make audit`, `make integrity`, `make approvals`, and `make mutation` are additional checks and are not included in `make verify` unless the workflow explicitly requires them.
+
+## Branching
+- Keep the default branch stable. Once the repository has an initial commit, start each independent change on a short-lived branch from the latest default branch. The initial repository bootstrap can go directly on the default branch.
+- Use a descriptive, lowercase branch name with hyphens and a prefix such as `feat/`, `fix/`, `docs/`, or `chore/` (for example, `docs/branching-rules`).
+- Stay on the current branch for follow-up work on the same change. Before switching branches, check `git status` and preserve unrelated uncommitted changes; use a separate worktree if needed.
+- When submitting work for review, target the default branch unless the change depends on an unmerged branch. Run the relevant checks before requesting review, and do not force-push shared branches.
+
+## Planning and decision history
+
+- Keep bounded plans under Cursor's native `.cursor/plans/` directory and resumable handoffs under `.harness/checkpoints/`.
+- Use `.harness/workboard.json` as coordination metadata; its `active_plan` should point to the current `.cursor/plans/` file.
+- Keep this file as a repository map. Put detailed behavior in source modules, tests, and plans.
+
+
+## Architecture
+
+- Keep model calls, SQL validation, database execution, formatting, evaluation, and telemetry in separate modules.
+- Langfuse is best-effort observability; a telemetry outage must not fail a user query.
+
+
+## Verifying your work
+
+- Use `/tdd` for new behavior, `/evaluate` for agent behavior, and `/checkpoint` before handing off interrupted work.
+- Record exact commands and observed results. Never claim a check passed unless it was run.
+
+
+## Things AGENTS get wrong
+- Do not run `uv run --no-sync` before `pyproject.toml`, `uv.lock`, and the synchronized environment exist.
+- Do not bypass `--locked` or regenerate `uv.lock` as an incidental side effect of a check.
