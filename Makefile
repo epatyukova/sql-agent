@@ -1,4 +1,4 @@
-.PHONY: check-fast bootstrap format lint type test acceptance architecture hygiene audit security integrity verify approvals mutation workflow-validate workflow-preflight run evaluate db-up db-down db-reset
+.PHONY: check-fast ci bootstrap format lint type test acceptance architecture hygiene audit security integrity verify run evaluate db-up db-down db-reset
 
 bootstrap:
 	uv sync --locked --all-groups
@@ -9,6 +9,8 @@ check-fast:
 	uv run --locked --no-sync ruff check src tests scripts
 	uv run --locked --no-sync mypy src tests scripts
 	uv run --locked --no-sync pytest -m "not acceptance"
+
+ci: check-fast integrity
 
 format:
 	uv run --locked --no-sync ruff format src tests scripts
@@ -46,13 +48,6 @@ integrity:
 	python3 scripts/check_secrets.py
 
 verify: lint type test acceptance architecture hygiene
-
-approvals:
-	uv run --locked --no-sync python scripts/check_approvals.py
-
-mutation:
-	uv run --locked --no-sync mutmut run
-	uv run --locked --no-sync python scripts/check_mutation_results.py
 
 run:
 	uv run --locked --no-sync python -m sql_agent

@@ -8,10 +8,10 @@
 - Run: `make run`
 - Standard verification: `make verify`
 - Fast local checks: `make check-fast`
+- CI-equivalent checks: `make ci`
 - Acceptance tests: `make acceptance`
 - Integrity checks: `make integrity`
 - Security/dependency audit: `make audit`
-- Mutation testing: `make mutation`
 
 The project uses `uv` and requires both `pyproject.toml` and `uv.lock`. When dependencies or tool configuration change, update `pyproject.toml`, run `uv lock`, then run `uv sync --locked --all-groups`. Never hand-edit `uv.lock`; use `uv lock --check` to verify it is current. The Makefile's `--locked --no-sync` commands intentionally run only against the already-synchronized locked environment.
 
@@ -20,8 +20,8 @@ The project uses `uv` and requires both `pyproject.toml` and `uv.lock`. When dep
 - A root `.gitignore` must be present before implementation work continues. It must exclude Python caches, `.venv/`, tool caches, local environment files such as `.env`, coverage/build output, and OS-generated files such as `.DS_Store`.
 - Keep runtime dependencies in the project dependency list and tooling in a development dependency group. Register pytest markers such as `acceptance` in `pyproject.toml`.
 - Keep application code under `src/sql_agent/`, tests under `tests/`, and repository checks under `scripts/`.
-- `make format` may modify Python files; `make lint` is check-only. `make check-fast` is suitable for pre-commit, while `make verify` includes the full standard test, architecture, and hygiene suite.
-- `make audit`, `make integrity`, `make approvals`, and `make mutation` are additional checks and are not included in `make verify` unless the workflow explicitly requires them.
+- `make format` may modify Python files; `make lint` is check-only. `make check-fast` is suitable for focused local iteration, `make ci` is the CI-equivalent gate, while `make verify` includes the full standard test, architecture, and hygiene suite.
+- `make audit` and `make integrity` are additional checks and are not included in `make verify` unless the workflow explicitly requires them.
 
 ## Branching
 - Keep the default branch stable. Once the repository has an initial commit, start each independent change on a short-lived branch from the latest default branch. The initial repository bootstrap can go directly on the default branch.

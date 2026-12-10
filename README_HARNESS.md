@@ -2,6 +2,16 @@
 
 This repository includes a lightweight development harness for building the SQL agent incrementally. It keeps project conventions, tests, evaluations, observability, and handoff state visible in the repository.
 
+## Repository baseline
+
+- Default branch: `main`; the repository is connected to `origin/main`.
+- Dependency management: `uv` with a present and currently valid `uv.lock`.
+- Local gates: the Makefile provides formatting, linting, typing, unit, acceptance, architecture, hygiene, security, and evaluation commands.
+- CI-equivalent gate: `make ci` runs the fast checks plus lockfile and secret integrity checks.
+- Provider boundary: the current application uses its configured local model runtime; provider-specific integration remains outside the offline unit-test gate.
+- Services: PostgreSQL/Pagila is Dockerized; acceptance tests are service-dependent.
+- Current gaps: branch protection is not configured yet; the live acceptance workflow is manual because it downloads and starts the local model runtime.
+
 ## What exists
 
 - `AGENTS.md` — short repository map and development conventions.
@@ -62,6 +72,7 @@ The runtime agent is not implemented yet, so the evaluation adapter and detailed
 Use the project’s Makefile as the source of truth for checks:
 
 ```bash
+make ci
 make check-fast
 make test
 make evaluate

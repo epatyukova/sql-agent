@@ -1,0 +1,62 @@
+name: Acceptance
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  live-stack:
+    name: Pagila live acceptance
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          version: "0.12.13"
+          enable-cache: true
+
+      - name: Install locked dependencies
+        run: uv sync --locked --all-groups
+
+      - name: Install local model runtime
+        run: curl -fsSL https://ollama.com/install.sh | sh
+
+      - name: Start local model runtime
+        run: |
+          ollama serve > /tmp/ollama.log 2>&1 &
+          for attempt in $(seq 1 30); do
+            curl --fail --silent http://127.0.0.1:11434/api/tags >/dev/null && break
+            sleep 2
+          done
+          curl --fail --silent http://127.0.0.1:11434/api/tags >/dev/null
+          ollama pull qwen2.5-coder:3b
+
+      - name: Start Pagila
+        run: make db-up
+
+      - name: Run live acceptance tests
+        env:
+          SQL_AGENT_REQUIRE_LIVE: "1"
+        run: make acceptance
+
+      - name: Upload model-runtime log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: model-runtime-log
+          path: /tmp/ollama.log
+
+      - name: Stop Pagila
+        if: always()
+        run: make db-down
