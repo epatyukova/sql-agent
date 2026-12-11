@@ -184,6 +184,7 @@ def test_pre_commit_skips_ruff_without_python_and_runs_with_python(
         return 0
 
     monkeypatch.setenv("HARNESS_ARTIFACT_DIR", str(tmp_path))
+    monkeypatch.delenv("HARNESS_TELEMETRY", raising=False)
     monkeypatch.setattr(pre_commit, "run", _fake_run)
     monkeypatch.setattr(pre_commit, "staged_files", lambda: ["README.md"])
     assert pre_commit.main() == 0
