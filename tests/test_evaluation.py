@@ -1,14 +1,21 @@
 from __future__ import annotations
 
+import json
+from collections.abc import Iterator
+from contextlib import contextmanager
 from decimal import Decimal
 from pathlib import Path
+from typing import Any
 
 from sql_agent.evaluation import (
     EvalCase,
+    EvalTurnReport,
     EvalTurnSpec,
     compare_query_results,
+    evaluation_report,
     load_eval_cases,
     run_evaluation,
+    write_evaluation_report,
 )
 from sql_agent.models import QueryResult, SessionState, TurnOutcome, TurnResult
 from sql_agent.telemetry import Telemetry, TelemetryConfig
@@ -140,3 +147,203 @@ def test_run_evaluation_offline_with_fake_agent_and_reference_db() -> None:
     assert len(reports) == 2
     assert all(r.passed for r in reports)
     assert reports[1].scores["followup_context_preserved"] == 1.0
+
+
+def test_evaluation_report_is_redacted_and_json_serializable() -> None:
+    report = evaluation_report(
+        [
+            EvalTurnReport(
+                case_id="case-1",
+                turn_index=1,
+                question="private prompt",
+                expected_outcome=TurnOutcome.SUCCESS_WITH_ROWS,
+                actual_outcome=TurnOutcome.SUCCESS_WITH_ROWS,
+                scores={"outcome_match": 1.0},
+                passed=True,
+                notes="matched",
+            )
+        ]
+    )
+
+    assert report["summary"] == {
+        "passed_turns": 1,
+        "total_turns": 1,
+        "pass_rate": 1.0,
+        "metric_averages": {"outcome_match": 1.0},
+    }
+    assert "question" not in report["turns"][0]
+    assert "sql" not in report["turns"][0]
+    assert "notes" not in report["turns"][0]
+
+
+def test_evaluation_report_averages_sparse_metrics_over_scored_turns_only() -> None:
+    report = evaluation_report(
+        [
+            EvalTurnReport(
+                case_id="case-1",
+                turn_index=1,
+                question="Top categories?",
+                expected_outcome=TurnOutcome.SUCCESS_WITH_ROWS,
+                actual_outcome=TurnOutcome.SUCCESS_WITH_ROWS,
+                scores={
+                    "outcome_match": 1.0,
+                    "result_semantics_match": 1.0,
+                },
+                passed=True,
+            ),
+            EvalTurnReport(
+                case_id="case-1",
+                turn_index=2,
+                question="What about store 2?",
+                expected_outcome=TurnOutcome.SUCCESS_WITH_ROWS,
+                actual_outcome=TurnOutcome.SUCCESS_WITH_ROWS,
+                scores={
+                    "outcome_match": 1.0,
+                    "result_semantics_match": 1.0,
+                    "followup_context_preserved": 1.0,
+                },
+                passed=True,
+            ),
+            EvalTurnReport(
+                case_id="case-2",
+                turn_index=1,
+                question="Which films performed best?",
+                expected_outcome=TurnOutcome.CLARIFICATION,
+                actual_outcome=TurnOutcome.CLARIFICATION,
+                scores={"outcome_match": 1.0},
+                passed=True,
+            ),
+        ]
+    )
+
+    assert report["summary"] == {
+        "passed_turns": 3,
+        "total_turns": 3,
+        "pass_rate": 1.0,
+        "metric_averages": {
+            "followup_context_preserved": 1.0,
+            "outcome_match": 1.0,
+            "result_semantics_match": 1.0,
+        },
+    }
+
+
+def test_evaluation_report_handles_empty_reports() -> None:
+    assert evaluation_report([]) == {
+        "summary": {
+            "passed_turns": 0,
+            "total_turns": 0,
+            "pass_rate": 0.0,
+            "metric_averages": {},
+        },
+        "turns": [],
+    }
+
+
+def test_write_evaluation_report_creates_parent_and_writes_redacted_json(tmp_path: Path) -> None:
+    report_path = tmp_path / "nested" / "evaluation-live.json"
+    write_evaluation_report(
+        report_path,
+        [
+            EvalTurnReport(
+                case_id="case-1",
+                turn_index=1,
+                question="secret question",
+                expected_outcome=TurnOutcome.SUCCESS_EMPTY,
+                actual_outcome=TurnOutcome.SUCCESS_EMPTY,
+                scores={"outcome_match": 1.0},
+                passed=True,
+                notes="Row 1 mismatch: ('Sensitive', 42)",
+            )
+        ],
+    )
+
+    data = json.loads(report_path.read_text(encoding="utf-8"))
+    assert data["summary"]["passed_turns"] == 1
+    assert "secret question" not in report_path.read_text(encoding="utf-8")
+    assert "Sensitive" not in report_path.read_text(encoding="utf-8")
+
+
+def test_run_evaluation_telemetry_omits_row_level_notes() -> None:
+    class _FakeObservation:
+        def __init__(self, record: dict[str, Any]) -> None:
+            self._record = record
+
+        def update(self, **kwargs: Any) -> None:
+            self._record.setdefault("updates", []).append(kwargs)
+
+    class _FakeLangfuseClient:
+        def __init__(self) -> None:
+            self.observations: list[dict[str, Any]] = []
+            self.scores: list[dict[str, Any]] = []
+
+        @contextmanager
+        def start_as_current_observation(self, **kwargs: Any) -> Iterator[_FakeObservation]:
+            record = dict(kwargs)
+            self.observations.append(record)
+            yield _FakeObservation(record)
+
+        def score_current_trace(self, **kwargs: Any) -> None:
+            self.scores.append(kwargs)
+
+        def create_dataset(self, **_: Any) -> None:
+            return
+
+        def create_dataset_item(self, **_: Any) -> None:
+            return
+
+        def flush(self) -> None:
+            return
+
+    class _MismatchAgent:
+        def ask(self, question: str, session: SessionState) -> TurnResult:
+            return TurnResult(
+                question=question,
+                outcome=TurnOutcome.SUCCESS_WITH_ROWS,
+                sql="SELECT name, revenue FROM t",
+                query_result=QueryResult(
+                    columns=("name", "revenue"),
+                    rows=(("ActualSecretRow", Decimal("1.00")),),
+                    row_count=1,
+                ),
+            )
+
+    class _MismatchRefDB:
+        def execute_readonly(self, sql: str, *, max_rows: int | None = None) -> QueryResult:
+            return QueryResult(
+                columns=("name", "revenue"),
+                rows=(("ExpectedSecretRow", Decimal("2.00")),),
+                row_count=1,
+            )
+
+    fake_client = _FakeLangfuseClient()
+    telemetry = Telemetry(TelemetryConfig(enabled=True), client=fake_client)
+    cases = [
+        EvalCase(
+            case_id="mismatch-case",
+            description="Mismatch test",
+            turns=(
+                EvalTurnSpec(
+                    question="Top categories?",
+                    expected_outcome=TurnOutcome.SUCCESS_WITH_ROWS,
+                    reference_sql="SELECT 1",
+                ),
+            ),
+        )
+    ]
+
+    reports = run_evaluation(
+        cases=cases,
+        agent=_MismatchAgent(),
+        reference_db=_MismatchRefDB(),
+        telemetry=telemetry,
+    )
+
+    assert len(reports) == 1
+    assert reports[0].passed is False
+    assert "ActualSecretRow" in reports[0].notes
+    # Telemetry must not receive row-level diagnostic notes.
+    update_output = fake_client.observations[0]["updates"][0]["output"]
+    assert "notes" not in update_output
+    assert "ActualSecretRow" not in json.dumps(fake_client.observations)
+    assert all(score.get("comment") is None for score in fake_client.scores)

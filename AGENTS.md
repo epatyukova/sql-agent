@@ -10,6 +10,8 @@
 - Fast local checks: `make check-fast`
 - CI-equivalent checks: `make ci`
 - Acceptance tests: `make acceptance`
+- Fast deterministic evaluations: `make evaluate-fast`
+- Service-backed evaluations: `make evaluate` (requires PostgreSQL and Ollama)
 - Integrity checks: `make integrity`
 - Security/dependency audit: `make audit`
 - Changed-line PR risk review: `make review-diff BASE_REF=<base> HEAD_REF=<head>`
@@ -25,6 +27,7 @@ The project uses `uv` and requires both `pyproject.toml` and `uv.lock`. When dep
 - `make format` may modify Python files; `make lint` is check-only. `make check-fast` is suitable for focused local iteration, `make ci` is the CI-equivalent gate, while `make verify` includes the full standard test, architecture, and hygiene suite.
 - `make audit` and `make integrity` are additional checks and are not included in `make verify` unless the workflow explicitly requires them.
 - The pre-commit hook must stay fast and staged-file-only. The pre-push hook runs `make check-fast`; neither hook starts PostgreSQL or Ollama.
+- Ordinary CI must not require Langfuse credentials. Live evaluation may receive optional Langfuse secrets only through the manual service-backed workflow.
 
 ## Branching
 - Keep the default branch stable. Once the repository has an initial commit, start each independent change on a short-lived branch from the latest default branch. The initial repository bootstrap can go directly on the default branch.
@@ -34,8 +37,9 @@ The project uses `uv` and requires both `pyproject.toml` and `uv.lock`. When dep
 
 ## Planning and decision history
 
-- Keep bounded plans under Cursor's native `.cursor/plans/` directory and resumable handoffs under `.harness/checkpoints/`.
-- Use `.harness/workboard.json` as coordination metadata; its `active_plan` should point to the current `.cursor/plans/` file.
+- Keep bounded plans only under Cursor's native `.cursor/plans/` directory. Do not create or maintain a second plan directory under `.harness/`.
+- Use `.harness/checkpoints/` for resumable handoffs and `.harness/workboard.json` only for `active_plan`, `current_stage`, `last_verified_green_command`, `known_blocker`, and `next_bounded_task`.
+- Follow the workflow: Plan → TDD slice → Implement → Evaluate → Review → Checkpoint.
 - Keep this file as a repository map. Put detailed behavior in source modules, tests, and plans.
 
 
@@ -57,6 +61,15 @@ The project uses `uv` and requires both `pyproject.toml` and `uv.lock`. When dep
 - Run `/review` from a separate context before merging any change to `main`.
 - Review changes against the active `.cursor/plans/` acceptance criteria and run the relevant checks.
 - Treat SQL safety, read-only database enforcement, result integrity, telemetry resilience, and test coverage as blocking review areas.
+
+## Parallel worktrees and agents
+
+- Assign one vertical slice to each branch or worktree. Keep the slice independently testable and reviewable.
+- Prefer disjoint file ownership. If two slices need the same file, coordinate the ownership before editing it.
+- Do not share mutable generated files, caches, local databases, evaluation artifacts, or `.env` files between worktrees.
+- An integration agent or maintainer reviews the individual changes, resolves conflicts, and combines them; implementation agents do not merge parallel work by assumption.
+- Every worktree must run the same CI-equivalent checks before integration: `make ci`, plus `make evaluate-fast` when evaluation behavior or harness files change.
+- Do not add parallel-agent automation until the CI and review gates are stable and the ownership protocol has been exercised manually.
 
 
 ## Things AGENTS get wrong

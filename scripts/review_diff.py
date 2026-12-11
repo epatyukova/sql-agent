@@ -22,7 +22,19 @@ class Finding:
 
 
 HIGH_RISK_SQL = re.compile(
-    r"\b(?:INSERT|UPDATE|DELETE|DROP|ALTER|CREATE|TRUNCATE|GRANT|REVOKE|CALL|DO)\b",
+    r"\b(?:"
+    r"INSERT\s+INTO"
+    r"|UPDATE\s+[A-Za-z_\"`][A-Za-z0-9_.\"`]*\s+SET"
+    r"|DELETE\s+FROM"
+    r"|DROP\s+(?:TABLE|SCHEMA|DATABASE|INDEX|VIEW|ROLE|USER|FUNCTION|TRIGGER)"
+    r"|ALTER\s+(?:TABLE|SCHEMA|DATABASE|INDEX|VIEW|ROLE|USER|SYSTEM)"
+    r"|CREATE\s+(?:OR\s+REPLACE\s+)?"
+    r"(?:TABLE|SCHEMA|DATABASE|INDEX|VIEW|ROLE|USER|FUNCTION|TRIGGER|EXTENSION)"
+    r"|TRUNCATE\s+TABLE"
+    r"|GRANT\s+(?:ALL|SELECT|INSERT|UPDATE|DELETE|USAGE|CREATE|EXECUTE|PRIVILEGES)"
+    r"|REVOKE\s+(?:ALL|SELECT|INSERT|UPDATE|DELETE|USAGE|CREATE|EXECUTE|PRIVILEGES)"
+    r"|FOR\s+(?:UPDATE|NO\s+KEY\s+UPDATE|SHARE|KEY\s+SHARE)"
+    r")\b",
     re.IGNORECASE,
 )
 UNSAFE_SQL_INTERPOLATION = re.compile(
@@ -34,6 +46,23 @@ SECRET = re.compile(
     r"sk-[A-Za-z0-9]{32,}|-----BEGIN [A-Z ]*PRIVATE KEY-----)",
     re.IGNORECASE,
 )
+LANGFUSE_IMPORT = re.compile(
+    r"^\s*(?:from\s+langfuse(?:\.[A-Za-z0-9_]+)*\s+import\b|import\s+langfuse\b)"
+)
+ALLOWED_LANGFUSE_MODULES = {
+    "src/sql_agent/telemetry.py",
+    "src/sql_agent/harness_telemetry.py",
+}
+
+
+def changed_files(base: str, head: str) -> set[str]:
+    result = subprocess.run(
+        ["git", "diff", "--name-only", f"{base}...{head}"],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    return {line.strip() for line in result.stdout.splitlines() if line.strip()}
 
 
 def changed_lines(base: str, head: str) -> list[tuple[str, str]]:
@@ -53,50 +82,53 @@ def changed_lines(base: str, head: str) -> list[tuple[str, str]]:
     return additions
 
 
-def review(additions: list[tuple[str, str]]) -> list[Finding]:
+def review(
+    additions: list[tuple[str, str]],
+    *,
+    changed_paths: set[str] | None = None,
+) -> list[Finding]:
     findings: list[Finding] = []
-    production_changed = False
-    tests_changed = False
+    all_paths = set(changed_paths or ()) | {path for path, _ in additions}
+    production_changed = any(path.startswith("src/") for path in all_paths)
+    tests_changed = any(
+        path.startswith("tests/") or path.startswith("evals/") for path in all_paths
+    )
 
     for path, line in additions:
-        if path.startswith("src/"):
-            production_changed = True
-        if path.startswith("tests/") or path.startswith("evals/"):
-            tests_changed = True
-
         if SECRET.search(line):
-            findings.append(Finding("error", path, line, "possible hardcoded secret"))
-        if path.startswith("src/") and path != "src/sql_agent/validation.py":
-            if HIGH_RISK_SQL.search(line):
+            # Never echo the offending line to stdout/CI logs to avoid leaking credentials.
+            findings.append(Finding("error", path, "", "possible hardcoded secret"))
+        if path.startswith("src/") and path.endswith(".py"):
+            stripped = line.lstrip()
+            if path != "src/sql_agent/validation.py" and not stripped.startswith("#"):
+                if HIGH_RISK_SQL.search(line):
+                    findings.append(
+                        Finding(
+                            "error",
+                            path,
+                            line,
+                            "write or administrative SQL keyword reached production code; "
+                            "confirm read-only enforcement",
+                        )
+                    )
+                if UNSAFE_SQL_INTERPOLATION.search(line):
+                    findings.append(
+                        Finding(
+                            "error",
+                            path,
+                            line,
+                            "SQL appears to be interpolated before execution",
+                        )
+                    )
+            if LANGFUSE_IMPORT.search(line) and path not in ALLOWED_LANGFUSE_MODULES:
                 findings.append(
                     Finding(
                         "error",
                         path,
                         line,
-                        "write or administrative SQL keyword reached production code; "
-                        "confirm read-only enforcement",
+                        "Langfuse must be accessed through the resilient telemetry adapter",
                     )
                 )
-            if UNSAFE_SQL_INTERPOLATION.search(line):
-                findings.append(
-                    Finding(
-                        "error",
-                        path,
-                        line,
-                        "SQL appears to be interpolated before execution",
-                    )
-                )
-        if ("from langfuse" in line or "import langfuse" in line) and path != (
-            "src/sql_agent/telemetry.py"
-        ):
-            findings.append(
-                Finding(
-                    "error",
-                    path,
-                    line,
-                    "Langfuse must be accessed through the resilient telemetry adapter",
-                )
-            )
     if production_changed and not tests_changed:
         findings.append(
             Finding(
@@ -116,7 +148,8 @@ def main() -> int:
     args = parser.parse_args()
 
     additions = changed_lines(args.base, args.head)
-    findings = review(additions)
+    paths = changed_files(args.base, args.head)
+    findings = review(additions, changed_paths=paths)
     if not findings:
         print("Project PR review passed: no high-risk findings in changed lines.")
         return 0

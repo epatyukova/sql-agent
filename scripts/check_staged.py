@@ -8,6 +8,7 @@ from pathlib import Path
 
 FORBIDDEN_NAMES = {
     ".coverage",
+    ".DS_Store",
     "coverage.xml",
 }
 FORBIDDEN_SUFFIXES = (
@@ -20,10 +21,13 @@ FORBIDDEN_SUFFIXES = (
     ".sql.gz",
 )
 FORBIDDEN_PARTS = {
+    ".mutmut-cache",
     ".mypy_cache",
     ".pytest_cache",
     ".ruff_cache",
+    ".venv",
     "__pycache__",
+    "artifacts",
     "build",
     "dist",
     "htmlcov",
@@ -49,7 +53,7 @@ def validate(paths: list[str]) -> list[str]:
         if path.name == ".env" or (path.name.startswith(".env.") and path.name != ".env.example"):
             findings.append(f"{raw_path}: environment files must not be committed")
         if path.name in FORBIDDEN_NAMES:
-            findings.append(f"{raw_path}: generated coverage artifact")
+            findings.append(f"{raw_path}: generated or OS artifact")
         if path.name.endswith(FORBIDDEN_SUFFIXES) or any(
             part in FORBIDDEN_PARTS for part in path.parts
         ):

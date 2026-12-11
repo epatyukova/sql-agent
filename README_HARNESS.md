@@ -23,6 +23,9 @@ This repository includes a lightweight development harness for building the SQL 
 - `scripts/review_diff.py` — changed-line checks for unsafe SQL, write statements, secret exposure, direct Langfuse imports, and missing tests.
 - `.githooks/pre-commit` — fast staged-file checks for formatting, lint, secrets, and generated artifacts.
 - `.githooks/pre-push` — offline `make check-fast` gate; it does not require PostgreSQL or Ollama.
+- `AGENTS.md` — safe worktree and parallel-agent guidance; automation is intentionally deferred.
+- `make evaluate-fast` — deterministic PR evaluation suite with a JUnit XML artifact.
+- `make evaluate` — service-backed evaluation with a redacted JSON report; the manual workflow can optionally send scores to Langfuse.
 - `.harness/workboard.json` — current lifecycle and next-task metadata.
 - `.harness/checkpoints/` — conventions for resumable handoffs.
 - `evals/cases.json` — behavioral evaluation cases for questions, follow-ups, and no-fabrication behavior.
@@ -48,16 +51,25 @@ The harness is deliberately outside the future runtime agent. It does not provid
 
 ## Development loop
 
-1. Define one bounded slice in Cursor Plan Mode; plans are stored under `.cursor/plans/`.
+1. Plan one bounded slice in Cursor Plan Mode; `.cursor/plans/` is the only plan source of truth.
 2. Use `/tdd` to add a focused test before implementation where practical.
-3. Run `/test` for formatting, linting, typing, and unit tests.
+3. Implement the smallest slice and run `/test`.
 4. Run `/evaluate` when the slice changes agent behavior.
-5. Use `/checkpoint` to record exact checks, known issues, the next task, and the active `.cursor/plans/` file.
-6. Run `/review` from a separate context before merging any change to `main`.
+5. Run `/review` from a separate context before merging any change to `main`.
+6. Use `/checkpoint` to record exact checks, known issues, the next task, and the active plan.
+
+The workflow is: `Plan → TDD slice → Implement → Evaluate → Review → Checkpoint`.
 
 Pull requests also run CodeQL and the project-specific automated reviewer. These workflows report findings only; they do not edit, merge, or push code.
 
 Evaluation cases should grade behavior and result semantics rather than exact SQL formatting. Failed queries and empty results must remain distinct, and the agent must never invent rows.
+
+Evaluation is split into two lanes:
+
+- Fast deterministic checks run on every PR and do not require PostgreSQL, Ollama, or Langfuse.
+- Service-backed checks run manually and cover real database queries, multi-turn model behavior, and optional Langfuse traces.
+
+The fast lane uploads `evaluation-fast.xml`. The service-backed lane uploads `evaluation-live.json`, which contains outcomes and scores but no generated SQL, database rows, or full prompts.
 
 ## Observability
 
@@ -75,6 +87,8 @@ session
 ```
 
 The runtime agent is implemented; evaluation traces and scores are emitted best-effort when Langfuse credentials are configured.
+
+Langfuse outages are isolated from application behavior: the no-op fallback and telemetry resilience tests remain part of the deterministic lane, while live traces are optional.
 
 ## Checks
 
