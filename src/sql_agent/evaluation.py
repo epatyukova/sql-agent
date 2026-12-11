@@ -6,6 +6,7 @@ import json
 import math
 import re
 import sys
+from argparse import ArgumentParser
 from collections.abc import Sequence
 from dataclasses import dataclass
 from decimal import Decimal
@@ -60,6 +61,50 @@ class EvalTurnReport:
     scores: dict[str, float]
     passed: bool
     notes: str = ""
+
+
+def evaluation_report(reports: Sequence[EvalTurnReport]) -> dict[str, Any]:
+    """Return a redacted, JSON-serializable evaluation artifact.
+
+    The report contains outcomes and scores, but not generated SQL, database
+    rows, credentials, or full model prompts.
+    """
+    total = len(reports)
+    passed = sum(report.passed for report in reports)
+    metric_names = sorted({name for report in reports for name in report.scores})
+    metric_averages = {
+        name: round(
+            sum(report.scores.get(name, 0.0) for report in reports) / total,
+            4,
+        )
+        if total
+        else 0.0
+        for name in metric_names
+    }
+    return {
+        "summary": {
+            "passed_turns": passed,
+            "total_turns": total,
+            "pass_rate": round(passed / total, 4) if total else 0.0,
+            "metric_averages": metric_averages,
+        },
+        "turns": [
+            {
+                "case_id": report.case_id,
+                "turn_index": report.turn_index,
+                "expected_outcome": report.expected_outcome.value,
+                "actual_outcome": report.actual_outcome.value,
+                "scores": report.scores,
+                "passed": report.passed,
+            }
+            for report in reports
+        ],
+    }
+
+
+def write_evaluation_report(path: Path, reports: Sequence[EvalTurnReport]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(evaluation_report(reports), indent=2) + "\n", encoding="utf-8")
 
 
 def load_eval_cases(path: Path = DEFAULT_CASES_PATH) -> list[EvalCase]:
@@ -303,7 +348,6 @@ def run_evaluation(
                         output={
                             "passed": report.passed,
                             "scores": report.scores,
-                            "notes": report.notes,
                         }
                     )
                     for metric_name, metric_value in report.scores.items():
@@ -311,7 +355,6 @@ def run_evaluation(
                             name=metric_name,
                             value=metric_value,
                             data_type="NUMERIC",
-                            comment=report.notes or None,
                         )
             else:
                 actual_turn = agent.ask(turn_spec.question, session)
@@ -355,6 +398,13 @@ def _print_report(reports: Sequence[EvalTurnReport], console: Console) -> None:
 
 
 def main() -> int:
+    parser = ArgumentParser(description="Run the live SQL-agent behavioral evaluations.")
+    parser.add_argument(
+        "--report",
+        type=Path,
+        help="Write a redacted JSON evaluation report to this path.",
+    )
+    args = parser.parse_args()
     console = Console()
     runtime = build_runtime()
 
@@ -377,6 +427,9 @@ def main() -> int:
         telemetry=runtime.telemetry,
     )
     _print_report(reports, console)
+    if args.report is not None:
+        write_evaluation_report(args.report, reports)
+        console.print(f"Evaluation report written to {args.report}")
     return 0 if all(r.passed for r in reports) else 1
 
 

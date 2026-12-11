@@ -5,8 +5,10 @@ from pathlib import Path
 
 from sql_agent.evaluation import (
     EvalCase,
+    EvalTurnReport,
     EvalTurnSpec,
     compare_query_results,
+    evaluation_report,
     load_eval_cases,
     run_evaluation,
 )
@@ -140,3 +142,30 @@ def test_run_evaluation_offline_with_fake_agent_and_reference_db() -> None:
     assert len(reports) == 2
     assert all(r.passed for r in reports)
     assert reports[1].scores["followup_context_preserved"] == 1.0
+
+
+def test_evaluation_report_is_redacted_and_json_serializable() -> None:
+    report = evaluation_report(
+        [
+            EvalTurnReport(
+                case_id="case-1",
+                turn_index=1,
+                question="private prompt",
+                expected_outcome=TurnOutcome.SUCCESS_WITH_ROWS,
+                actual_outcome=TurnOutcome.SUCCESS_WITH_ROWS,
+                scores={"outcome_match": 1.0},
+                passed=True,
+                notes="matched",
+            )
+        ]
+    )
+
+    assert report["summary"] == {
+        "passed_turns": 1,
+        "total_turns": 1,
+        "pass_rate": 1.0,
+        "metric_averages": {"outcome_match": 1.0},
+    }
+    assert "question" not in report["turns"][0]
+    assert "sql" not in report["turns"][0]
+    assert "notes" not in report["turns"][0]

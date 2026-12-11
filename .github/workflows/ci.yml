@@ -37,3 +37,13 @@ jobs:
 
       - name: Run CI gate
         run: make ci
+
+      - name: Run deterministic evaluation suite
+        run: make evaluate-fast
+
+      - name: Upload deterministic evaluation results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: deterministic-evaluation-results
+          path: artifacts/evaluation-fast.xml

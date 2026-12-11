@@ -10,6 +10,8 @@
 - Fast local checks: `make check-fast`
 - CI-equivalent checks: `make ci`
 - Acceptance tests: `make acceptance`
+- Fast deterministic evaluations: `make evaluate-fast`
+- Service-backed evaluations: `make evaluate` (requires PostgreSQL and Ollama)
 - Integrity checks: `make integrity`
 - Security/dependency audit: `make audit`
 - Changed-line PR risk review: `make review-diff BASE_REF=<base> HEAD_REF=<head>`
@@ -25,6 +27,7 @@ The project uses `uv` and requires both `pyproject.toml` and `uv.lock`. When dep
 - `make format` may modify Python files; `make lint` is check-only. `make check-fast` is suitable for focused local iteration, `make ci` is the CI-equivalent gate, while `make verify` includes the full standard test, architecture, and hygiene suite.
 - `make audit` and `make integrity` are additional checks and are not included in `make verify` unless the workflow explicitly requires them.
 - The pre-commit hook must stay fast and staged-file-only. The pre-push hook runs `make check-fast`; neither hook starts PostgreSQL or Ollama.
+- Ordinary CI must not require Langfuse credentials. Live evaluation may receive optional Langfuse secrets only through the manual service-backed workflow.
 
 ## Branching
 - Keep the default branch stable. Once the repository has an initial commit, start each independent change on a short-lived branch from the latest default branch. The initial repository bootstrap can go directly on the default branch.

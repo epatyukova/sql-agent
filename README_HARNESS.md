@@ -23,6 +23,8 @@ This repository includes a lightweight development harness for building the SQL 
 - `scripts/review_diff.py` — changed-line checks for unsafe SQL, write statements, secret exposure, direct Langfuse imports, and missing tests.
 - `.githooks/pre-commit` — fast staged-file checks for formatting, lint, secrets, and generated artifacts.
 - `.githooks/pre-push` — offline `make check-fast` gate; it does not require PostgreSQL or Ollama.
+- `make evaluate-fast` — deterministic PR evaluation suite with a JUnit XML artifact.
+- `make evaluate` — service-backed evaluation with a redacted JSON report; the manual workflow can optionally send scores to Langfuse.
 - `.harness/workboard.json` — current lifecycle and next-task metadata.
 - `.harness/checkpoints/` — conventions for resumable handoffs.
 - `evals/cases.json` — behavioral evaluation cases for questions, follow-ups, and no-fabrication behavior.
@@ -61,6 +63,13 @@ Pull requests also run CodeQL and the project-specific automated reviewer. These
 
 Evaluation cases should grade behavior and result semantics rather than exact SQL formatting. Failed queries and empty results must remain distinct, and the agent must never invent rows.
 
+Evaluation is split into two lanes:
+
+- Fast deterministic checks run on every PR and do not require PostgreSQL, Ollama, or Langfuse.
+- Service-backed checks run manually and cover real database queries, multi-turn model behavior, and optional Langfuse traces.
+
+The fast lane uploads `evaluation-fast.xml`. The service-backed lane uploads `evaluation-live.json`, which contains outcomes and scores but no generated SQL, database rows, or full prompts.
+
 ## Observability
 
 `src/sql_agent/telemetry.py` wraps Langfuse behind a small application-neutral interface. When Langfuse credentials are unavailable, it becomes a no-op implementation so local tests and development continue to work.
@@ -77,6 +86,8 @@ session
 ```
 
 The runtime agent is implemented; evaluation traces and scores are emitted best-effort when Langfuse credentials are configured.
+
+Langfuse outages are isolated from application behavior: the no-op fallback and telemetry resilience tests remain part of the deterministic lane, while live traces are optional.
 
 ## Checks
 
