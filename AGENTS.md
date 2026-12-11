@@ -12,6 +12,7 @@
 - Acceptance tests: `make acceptance`
 - Integrity checks: `make integrity`
 - Security/dependency audit: `make audit`
+- Changed-line PR risk review: `make review-diff BASE_REF=<base> HEAD_REF=<head>`
 
 The project uses `uv` and requires both `pyproject.toml` and `uv.lock`. When dependencies or tool configuration change, update `pyproject.toml`, run `uv lock`, then run `uv sync --locked --all-groups`. Never hand-edit `uv.lock`; use `uv lock --check` to verify it is current. The Makefile's `--locked --no-sync` commands intentionally run only against the already-synchronized locked environment.
 

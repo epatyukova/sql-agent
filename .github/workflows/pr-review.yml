@@ -1,0 +1,49 @@
+name: Project PR review
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pr-review-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  review:
+    name: SQL-agent risk review
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check out repository history
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          version: "0.12.13"
+          enable-cache: true
+
+      - name: Install locked dependencies
+        run: uv sync --locked --all-groups
+
+      - name: Run project checks
+        run: make ci
+
+      - name: Run dependency and secret checks
+        run: make security
+
+      - name: Review changed code for project risks
+        env:
+          BASE_REF: origin/${{ github.base_ref || 'main' }}
+          HEAD_REF: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: python scripts/review_diff.py --base "$BASE_REF" --head "$HEAD_REF"

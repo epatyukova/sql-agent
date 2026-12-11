@@ -1,0 +1,134 @@
+"""Review changed lines for high-value SQL-agent risks.
+
+This is intentionally a deterministic, read-only reviewer. It complements
+CodeQL and human review; it never edits files or attempts to merge a PR.
+"""
+
+from __future__ import annotations
+
+import argparse
+import re
+import subprocess
+import sys
+from dataclasses import dataclass
+
+
+@dataclass(frozen=True)
+class Finding:
+    severity: str
+    path: str
+    line: str
+    message: str
+
+
+HIGH_RISK_SQL = re.compile(
+    r"\b(?:INSERT|UPDATE|DELETE|DROP|ALTER|CREATE|TRUNCATE|GRANT|REVOKE|CALL|DO)\b",
+    re.IGNORECASE,
+)
+UNSAFE_SQL_INTERPOLATION = re.compile(
+    r"\.(?:execute|executemany)\s*\(.*(?:f['\"]|\.format\s*\(|%\s*\()",
+    re.IGNORECASE,
+)
+SECRET = re.compile(
+    r"(?:sk-lf-[0-9a-f-]{16,}|pk-lf-[0-9a-f-]{16,}|AKIA[0-9A-Z]{16}|"
+    r"sk-[A-Za-z0-9]{32,}|-----BEGIN [A-Z ]*PRIVATE KEY-----)",
+    re.IGNORECASE,
+)
+
+
+def changed_lines(base: str, head: str) -> list[tuple[str, str]]:
+    result = subprocess.run(
+        ["git", "diff", "--unified=0", f"{base}...{head}"],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    path = ""
+    additions: list[tuple[str, str]] = []
+    for raw_line in result.stdout.splitlines():
+        if raw_line.startswith("+++ b/"):
+            path = raw_line.removeprefix("+++ b/")
+        elif raw_line.startswith("+") and not raw_line.startswith("+++"):
+            additions.append((path, raw_line[1:]))
+    return additions
+
+
+def review(additions: list[tuple[str, str]]) -> list[Finding]:
+    findings: list[Finding] = []
+    production_changed = False
+    tests_changed = False
+
+    for path, line in additions:
+        if path.startswith("src/"):
+            production_changed = True
+        if path.startswith("tests/") or path.startswith("evals/"):
+            tests_changed = True
+
+        if SECRET.search(line):
+            findings.append(Finding("error", path, line, "possible hardcoded secret"))
+        if path.startswith("src/") and path != "src/sql_agent/validation.py":
+            if HIGH_RISK_SQL.search(line):
+                findings.append(
+                    Finding(
+                        "error",
+                        path,
+                        line,
+                        "write or administrative SQL keyword reached production code; "
+                        "confirm read-only enforcement",
+                    )
+                )
+            if UNSAFE_SQL_INTERPOLATION.search(line):
+                findings.append(
+                    Finding(
+                        "error",
+                        path,
+                        line,
+                        "SQL appears to be interpolated before execution",
+                    )
+                )
+        if ("from langfuse" in line or "import langfuse" in line) and path != (
+            "src/sql_agent/telemetry.py"
+        ):
+            findings.append(
+                Finding(
+                    "error",
+                    path,
+                    line,
+                    "Langfuse must be accessed through the resilient telemetry adapter",
+                )
+            )
+    if production_changed and not tests_changed:
+        findings.append(
+            Finding(
+                "warning",
+                "(diff)",
+                "",
+                "production code changed without a test or evaluation change",
+            )
+        )
+    return findings
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--base", required=True)
+    parser.add_argument("--head", required=True)
+    args = parser.parse_args()
+
+    additions = changed_lines(args.base, args.head)
+    findings = review(additions)
+    if not findings:
+        print("Project PR review passed: no high-risk findings in changed lines.")
+        return 0
+
+    for finding in findings:
+        location = f"{finding.path}: {finding.line}" if finding.line else finding.path
+        print(f"[{finding.severity.upper()}] {location} — {finding.message}")
+    errors = sum(finding.severity == "error" for finding in findings)
+    warnings = len(findings) - errors
+    print(f"Review summary: {errors} error(s), {warnings} warning(s).")
+    return 1 if errors else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
