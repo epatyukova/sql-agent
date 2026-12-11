@@ -35,6 +35,8 @@ TEXT_EXTENSIONS = {
     ".sh",
     ".cfg",
     ".ini",
+    ".pem",
+    ".key",
     "",
 }
 
@@ -73,6 +75,7 @@ def scan_repository(root: Path) -> list[str]:
 def scan_staged(root: Path) -> list[str]:
     result = subprocess.run(
         ["git", "diff", "--cached", "--name-only", "--diff-filter=ACMR", "-z"],
+        cwd=root,
         check=True,
         capture_output=True,
     )
@@ -80,12 +83,22 @@ def scan_staged(root: Path) -> list[str]:
     for raw_path in result.stdout.decode().split("\0"):
         if not raw_path:
             continue
-        path = root / raw_path
-        if not path.is_file() or path.suffix.lower() not in TEXT_EXTENSIONS:
+        path = Path(raw_path)
+        if path.name in IGNORED_FILES:
+            continue
+        if path.suffix.lower() not in TEXT_EXTENSIONS and not path.name.startswith(".env"):
+            continue
+        blob = subprocess.run(
+            ["git", "show", f":{raw_path}"],
+            cwd=root,
+            check=False,
+            capture_output=True,
+        )
+        if blob.returncode != 0:
             continue
         try:
-            content = path.read_text(encoding="utf-8")
-        except (OSError, UnicodeDecodeError):
+            content = blob.stdout.decode("utf-8")
+        except UnicodeDecodeError:
             continue
         for line_no, line in enumerate(content.splitlines(), start=1):
             for label, pattern in SECRET_PATTERNS:

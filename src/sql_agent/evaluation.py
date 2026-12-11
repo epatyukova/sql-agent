@@ -72,15 +72,10 @@ def evaluation_report(reports: Sequence[EvalTurnReport]) -> dict[str, Any]:
     total = len(reports)
     passed = sum(report.passed for report in reports)
     metric_names = sorted({name for report in reports for name in report.scores})
-    metric_averages = {
-        name: round(
-            sum(report.scores.get(name, 0.0) for report in reports) / total,
-            4,
-        )
-        if total
-        else 0.0
-        for name in metric_names
-    }
+    metric_averages: dict[str, float] = {}
+    for name in metric_names:
+        values = [report.scores[name] for report in reports if name in report.scores]
+        metric_averages[name] = round(sum(values) / len(values), 4) if values else 0.0
     return {
         "summary": {
             "passed_turns": passed,
