@@ -197,3 +197,28 @@ def test_pre_commit_skips_ruff_without_python_and_runs_with_python(
     assert any("ruff" in cmd and "format" in cmd for cmd in commands)
     assert any("ruff" in cmd and "check" in cmd for cmd in commands)
     assert len(list(tmp_path.glob("harness-*.json"))) == 2
+
+
+@pytest.mark.parametrize("check_exit_code", [0, 1])
+def test_pre_commit_result_is_unaffected_when_telemetry_cannot_load(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    check_exit_code: int,
+) -> None:
+    pre_commit = _load_script("pre_commit")
+    monkeypatch.setenv("HARNESS_ARTIFACT_DIR", str(tmp_path))
+    monkeypatch.delenv("HARNESS_TELEMETRY", raising=False)
+    monkeypatch.setitem(sys.modules, "harness_telemetry", None)
+    monkeypatch.setattr(pre_commit, "run", lambda _command: check_exit_code)
+    monkeypatch.setattr(pre_commit, "staged_files", lambda: ["README.md"])
+
+    assert pre_commit.main() == check_exit_code
+    assert list(tmp_path.glob("harness-*.json")) == []
+
+
+def test_git_hooks_use_the_locked_project_interpreter() -> None:
+    hooks_dir = SCRIPTS_DIR.parent / ".githooks"
+    for hook in ("pre-commit", "pre-push"):
+        body = (hooks_dir / hook).read_text(encoding="utf-8")
+        assert "uv run --locked --no-sync python scripts/" in body
+        assert "python3 " not in body

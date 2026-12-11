@@ -37,11 +37,28 @@ jobs:
       - name: Install locked dependencies
         run: uv sync --locked --all-groups
 
+      - name: Download recent harness artifacts from CI runs
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          mkdir -p artifacts/harness/downloads
+          for workflow in ci.yml pr-review.yml; do
+            { gh run list --repo "$GITHUB_REPOSITORY" --workflow "$workflow" --limit 30 \
+                --json databaseId --jq '.[].databaseId' || true; } |
+            while read -r run_id; do
+              gh run download "$run_id" --repo "$GITHUB_REPOSITORY" \
+                --pattern 'harness-*-artifacts' --dir "artifacts/harness/downloads/$run_id" || true
+            done
+          done
+          find artifacts/harness/downloads -name 'harness-*.json' -exec mv -n {} artifacts/harness/ \;
+          rm -rf artifacts/harness/downloads
+
+      # Langfuse secrets reach this workflow only on manual dispatch; scheduled runs stay credential-free.
       - name: Run deterministic harness and agent evaluations
         env:
-          HARNESS_LANGFUSE_PUBLIC_KEY: ${{ secrets.HARNESS_LANGFUSE_PUBLIC_KEY }}
-          HARNESS_LANGFUSE_SECRET_KEY: ${{ secrets.HARNESS_LANGFUSE_SECRET_KEY }}
-          HARNESS_LANGFUSE_BASE_URL: ${{ secrets.HARNESS_LANGFUSE_BASE_URL }}
+          HARNESS_LANGFUSE_PUBLIC_KEY: ${{ github.event_name == 'workflow_dispatch' && secrets.HARNESS_LANGFUSE_PUBLIC_KEY || '' }}
+          HARNESS_LANGFUSE_SECRET_KEY: ${{ github.event_name == 'workflow_dispatch' && secrets.HARNESS_LANGFUSE_SECRET_KEY || '' }}
+          HARNESS_LANGFUSE_BASE_URL: ${{ github.event_name == 'workflow_dispatch' && secrets.HARNESS_LANGFUSE_BASE_URL || '' }}
         run: make evaluate-fast
 
       - name: Aggregate harness and GitHub PR/CI metrics (reporting only)
@@ -58,7 +75,5 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: harness-metrics-summary
-          path: |
-            artifacts/harness-metrics-summary.json
-            artifacts/harness/harness-*.json
+          path: artifacts/harness-metrics-summary.json
           if-no-files-found: ignore

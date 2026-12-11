@@ -26,6 +26,9 @@ from typing import Any
 from harness_telemetry import DEFAULT_ARTIFACT_DIR, calculate_pass_rate
 
 DEFAULT_HARNESS_CASES_PATH = Path(__file__).resolve().parent.parent / "evals" / "harness_cases.json"
+CI_WORKFLOW_FILE = "ci.yml"
+CI_WORKFLOW_PATH = f".github/workflows/{CI_WORKFLOW_FILE}"
+REDACTED_VALUE = "[REDACTED]"
 
 
 @dataclass(frozen=True)
@@ -119,6 +122,9 @@ def summarize_harness_events(events: Sequence[Mapping[str, Any]]) -> dict[str, A
             cost_total += float(event["estimated_cost_usd"])
             has_cost = True
 
+        if any(value == REDACTED_VALUE for value in event.values()):
+            secret_redaction_failures += 1
+
         if stage == "ci" and isinstance(event.get("commit"), str):
             key = (str(event.get("branch") or ""), str(event["commit"]))
             ci_by_commit[key].append(event)
@@ -164,10 +170,18 @@ def summarize_harness_events(events: Sequence[Mapping[str, Any]]) -> dict[str, A
 def summarize_github_workflow_metrics(
     pull_requests: Sequence[Mapping[str, Any]],
     workflow_runs: Sequence[Mapping[str, Any]],
+    *,
+    workflow_path: str | None = None,
 ) -> dict[str, Any]:
-    """Compute first-pass CI success rate and PR review/merge/CI latency medians."""
+    """Compute first-pass CI success rate and PR review/merge/CI latency medians.
+
+    When ``workflow_path`` is set, only runs of that workflow count, so unrelated
+    workflows on the same commit do not decide whether CI passed first time.
+    """
     runs_by_sha: dict[str, list[Mapping[str, Any]]] = defaultdict(list)
     for run in workflow_runs:
+        if workflow_path is not None and run.get("path") != workflow_path:
+            continue
         sha = run.get("head_sha")
         if isinstance(sha, str) and sha and run.get("status") == "completed":
             runs_by_sha[sha].append(run)
@@ -250,7 +264,7 @@ def fetch_github_metrics(repo: str, token: str | None) -> dict[str, Any] | None:
             token,
         )
         raw_runs = _github_get_json(
-            f"https://api.github.com/repos/{repo}/actions/runs?per_page=50",
+            f"https://api.github.com/repos/{repo}/actions/workflows/{CI_WORKFLOW_FILE}/runs?per_page=50",
             token,
         )
     except (urllib.error.URLError, TimeoutError, json.JSONDecodeError, OSError):
@@ -288,7 +302,7 @@ def fetch_github_metrics(repo: str, token: str | None) -> dict[str, Any] | None:
 
     runs_list = raw_runs.get("workflow_runs", []) if isinstance(raw_runs, dict) else []
     workflow_runs = [r for r in runs_list if isinstance(r, dict)]
-    return summarize_github_workflow_metrics(prs, workflow_runs)
+    return summarize_github_workflow_metrics(prs, workflow_runs, workflow_path=CI_WORKFLOW_PATH)
 
 
 def load_threshold_policy(path: Path) -> ThresholdPolicy:

@@ -61,7 +61,7 @@ review-diff:
 	uv run --locked --no-sync python scripts/harness_run.py --stage review --command "make review-diff" --review-summary "$(HARNESS_ARTIFACT_DIR)/review-summary.json" --diff-base "$${BASE_REF:-HEAD~1}" --diff-head "$${HEAD_REF:-HEAD}" -- python3 scripts/review_diff.py --base "$${BASE_REF:-HEAD~1}" --head "$${HEAD_REF:-HEAD}" --summary-json "$(HARNESS_ARTIFACT_DIR)/review-summary.json"
 
 pre-commit:
-	python3 scripts/pre_commit.py
+	uv run --locked --no-sync python scripts/pre_commit.py
 
 integrity:
 	uv lock --check
@@ -73,8 +73,9 @@ run:
 	uv run --locked --no-sync python -m sql_agent
 
 evaluate:
-	mkdir -p "$(EVAL_ARTIFACT_DIR)"
-	uv run --locked --no-sync python -m sql_agent.evaluation --report "$${EVAL_REPORT:-$(EVAL_ARTIFACT_DIR)/evaluation-live.json}"
+	mkdir -p "$(EVAL_ARTIFACT_DIR)" "$(HARNESS_ARTIFACT_DIR)"
+	rm -f "$${EVAL_REPORT:-$(EVAL_ARTIFACT_DIR)/evaluation-live.json}"
+	uv run --locked --no-sync python scripts/harness_run.py --stage evaluate --command "make evaluate" --eval-report "$${EVAL_REPORT:-$(EVAL_ARTIFACT_DIR)/evaluation-live.json}" -- uv run --locked --no-sync python -m sql_agent.evaluation --report "$${EVAL_REPORT:-$(EVAL_ARTIFACT_DIR)/evaluation-live.json}"
 
 db-up:
 	docker compose up -d --wait

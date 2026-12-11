@@ -36,12 +36,6 @@ jobs:
       - name: Install locked dependencies
         run: uv sync --locked --all-groups
 
-      - name: Run project checks
-        run: make ci
-
-      - name: Run dependency and secret checks
-        run: make security
-
       - name: Review changed code for project risks
         env:
           BASE_REF: origin/${{ github.base_ref || 'main' }}

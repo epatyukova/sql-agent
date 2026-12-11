@@ -63,7 +63,9 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: service-backed-evaluation-results
-          path: artifacts/evaluation-live.json
+          path: |
+            artifacts/evaluation-live.json
+            artifacts/harness/harness-*.json
 
       - name: Upload model-runtime log
         if: always()

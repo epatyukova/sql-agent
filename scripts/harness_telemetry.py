@@ -259,6 +259,31 @@ def write_harness_artifact(
     return target_path
 
 
+def write_redacted_harness_artifact(
+    event: HarnessRunEvent,
+    *,
+    artifact_dir: Path | None = None,
+    allowed_fields: frozenset[str] = LOCAL_ARTIFACT_FIELDS,
+) -> tuple[Path, bool]:
+    """Persist an artifact, redacting secret-bearing fields instead of dropping the run.
+
+    Returns the artifact path and whether any field had to be redacted, so redaction
+    failures stay visible to historical metrics.
+    """
+    try:
+        return write_harness_artifact(
+            event, artifact_dir=artifact_dir, allowed_fields=allowed_fields
+        ), False
+    except SecretLeakError:
+        path = write_harness_artifact(
+            event,
+            artifact_dir=artifact_dir,
+            allowed_fields=allowed_fields,
+            reject_secrets=False,
+        )
+        return path, True
+
+
 def detect_environment() -> str:
     if os.getenv("GITHUB_ACTIONS", "").lower() == "true" or os.getenv("CI", "").lower() == "true":
         return "ci"
@@ -320,10 +345,13 @@ def parse_junit_xml(path: Path) -> tuple[int, int, int] | None:
     total = 0
     failed = 0
     skipped = 0
-    for suite in suites:
-        total += int(suite.attrib.get("tests", "0"))
-        failed += int(suite.attrib.get("failures", "0")) + int(suite.attrib.get("errors", "0"))
-        skipped += int(suite.attrib.get("skipped", "0"))
+    try:
+        for suite in suites:
+            total += int(suite.attrib.get("tests", "0"))
+            failed += int(suite.attrib.get("failures", "0")) + int(suite.attrib.get("errors", "0"))
+            skipped += int(suite.attrib.get("skipped", "0"))
+    except ValueError:
+        return None
     passed = max(0, total - failed - skipped)
     return total, passed, failed
 

@@ -9,13 +9,6 @@ import time
 from contextlib import suppress
 
 from check_staged import staged_files
-from harness_telemetry import (
-    HarnessRunEvent,
-    collect_repo_metadata,
-    generate_run_id,
-    utc_now_iso,
-    write_harness_artifact,
-)
 
 
 def run(command: list[str]) -> int:
@@ -34,6 +27,14 @@ def _record_local_hook_event(
     if os.getenv("HARNESS_TELEMETRY", "1").strip() == "0":
         return
     with suppress(Exception):
+        # Imported lazily so a telemetry problem can never block a commit.
+        from harness_telemetry import (
+            HarnessRunEvent,
+            collect_repo_metadata,
+            generate_run_id,
+            write_redacted_harness_artifact,
+        )
+
         metadata = collect_repo_metadata()
         event = HarnessRunEvent(
             run_id=generate_run_id(),
@@ -49,11 +50,11 @@ def _record_local_hook_event(
             exit_code=exit_code,
             files_changed=files_changed,
         )
-        write_harness_artifact(event)
+        write_redacted_harness_artifact(event)
 
 
 def main() -> int:
-    started_at = utc_now_iso()
+    started_at = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
     start_monotonic = time.monotonic()
     paths = staged_files()
     python_paths = [

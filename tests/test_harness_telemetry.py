@@ -368,7 +368,7 @@ def test_harness_run_never_fails_command_when_artifact_write_raises(
     def _boom(*_: Any, **__: Any) -> Path:
         raise OSError("disk full")
 
-    monkeypatch.setattr(hr, "write_harness_artifact", _boom)
+    monkeypatch.setattr(hr, "write_redacted_harness_artifact", _boom)
     assert (
         hr.run_instrumented(
             stage="review",
@@ -377,6 +377,53 @@ def test_harness_run_never_fails_command_when_artifact_write_raises(
         )
         == 0
     )
+
+
+def test_harness_run_redacts_secret_metadata_and_skips_langfuse(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    ht = _load_script("harness_telemetry")
+    hr = _load_script("harness_run")
+    monkeypatch.delenv("HARNESS_TELEMETRY", raising=False)
+    fake_secret = "sk-lf-" + "cafebabe" * 2
+    monkeypatch.setattr(
+        hr,
+        "collect_repo_metadata",
+        lambda _root=None: {
+            "environment": "local",
+            "branch": f"feat/{fake_secret}",
+            "commit": "abc123",
+            "plan": None,
+        },
+    )
+    fake_client = _FakeHarnessLangfuseClient()
+    telemetry = ht.HarnessTelemetry(
+        ht.HarnessTelemetryConfig(enabled=True, public_key="pk", secret_key="sk"),
+        client=fake_client,
+    )
+
+    rc = hr.run_instrumented(
+        stage="ci",
+        command_name="make ci",
+        cmd=[sys.executable, "-c", "import sys; sys.exit(0)"],
+        artifact_dir=tmp_path,
+        telemetry=telemetry,
+    )
+
+    assert rc == 0
+    [artifact] = list(tmp_path.glob("harness-*.json"))
+    text = artifact.read_text(encoding="utf-8")
+    assert fake_secret not in text
+    assert json.loads(text)["branch"] == "[REDACTED]"
+    assert fake_client.observations == []
+
+
+def test_parse_junit_xml_returns_none_for_malformed_counts(tmp_path: Path) -> None:
+    ht = _load_script("harness_telemetry")
+    junit_path = tmp_path / "junit.xml"
+    junit_path.write_text('<testsuite tests="many" failures="0"/>\n', encoding="utf-8")
+    assert ht.parse_junit_xml(junit_path) is None
 
 
 def test_harness_telemetry_config_reads_dedicated_env_vars_and_respects_opt_out(
@@ -569,6 +616,56 @@ def test_harness_metrics_summarizes_events_github_timings_and_thresholds(tmp_pat
     assert gh_summary["median_time_to_first_green_ci_minutes"] == 10.0
     assert gh_summary["median_time_to_first_review_minutes"] == 30.0
     assert gh_summary["median_time_to_merge_minutes"] == 60.0
+
+    # Only the CI workflow decides first-pass success when a workflow path is given.
+    mixed_runs = [
+        {
+            "head_sha": "sha2",
+            "path": ".github/workflows/codeql.yml",
+            "status": "completed",
+            "conclusion": "failure",
+            "created_at": "2026-12-11T12:00:00Z",
+        },
+        {
+            "head_sha": "sha2",
+            "path": hm.CI_WORKFLOW_PATH,
+            "status": "completed",
+            "conclusion": "success",
+            "created_at": "2026-12-11T12:01:00Z",
+        },
+    ]
+    assert hm.summarize_github_workflow_metrics([], mixed_runs)["first_pass_ci_success_rate"] == 0.0
+    assert (
+        hm.summarize_github_workflow_metrics([], mixed_runs, workflow_path=hm.CI_WORKFLOW_PATH)[
+            "first_pass_ci_success_rate"
+        ]
+        == 1.0
+    )
+
+
+def test_harness_metrics_counts_redacted_artifacts_as_secret_redaction_failures(
+    tmp_path: Path,
+) -> None:
+    ht = _load_script("harness_telemetry")
+    hm = _load_script("harness_metrics")
+    fake_secret = "sk-lf-" + "cafebabe" * 2
+
+    _, clean_redacted = ht.write_redacted_harness_artifact(
+        _sample_event(ht, run_id="harness-clean"), artifact_dir=tmp_path
+    )
+    _, leaky_redacted = ht.write_redacted_harness_artifact(
+        _sample_event(ht, run_id="harness-leaky", branch=f"feat/{fake_secret}"),
+        artifact_dir=tmp_path,
+    )
+
+    assert (clean_redacted, leaky_redacted) == (False, True)
+    summary = hm.summarize_harness_events(hm.load_harness_events(tmp_path))
+    assert summary["total_runs"] == 2
+    assert summary["secret_redaction_failures"] == 1
+    enforced = hm.evaluate_thresholds(
+        summary, hm.ThresholdPolicy(min_runs=1, max_secret_redaction_failures=0)
+    )
+    assert enforced["violations"] == ["secret_redaction_failures 1 > 0"]
 
 
 def test_incident_feedback_tracks_time_to_regression() -> None:

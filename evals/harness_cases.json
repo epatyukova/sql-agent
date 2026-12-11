@@ -146,5 +146,20 @@
     "expected": {
       "secret_detected": true
     }
+  },
+  {
+    "id": "incident-hook-telemetry-blocks-commit",
+    "category": "feedback-regression",
+    "description": "Git hooks must run on the locked project interpreter, and a telemetry import failure must never change the pre-commit result.",
+    "incident_id": "INC-2026-12-11-hook-system-python",
+    "reported_at": "2026-12-11T18:25:00Z",
+    "regression_added_at": "2026-12-11T18:45:00Z",
+    "input": {
+      "system_python": "3.9",
+      "telemetry_importable": false
+    },
+    "expected": {
+      "pre_commit_exit_code_preserved": true
+    }
   }
 ]

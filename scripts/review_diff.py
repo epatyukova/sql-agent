@@ -14,6 +14,8 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
+from check_secrets import SECRET_PATTERNS
+
 
 @dataclass(frozen=True)
 class Finding:
@@ -41,11 +43,6 @@ HIGH_RISK_SQL = re.compile(
 )
 UNSAFE_SQL_INTERPOLATION = re.compile(
     r"\.(?:execute|executemany)\s*\(.*(?:f['\"]|\.format\s*\(|%\s*\()",
-    re.IGNORECASE,
-)
-SECRET = re.compile(
-    r"(?:sk-lf-[0-9a-f-]{16,}|pk-lf-[0-9a-f-]{16,}|AKIA[0-9A-Z]{16}|"
-    r"sk-[A-Za-z0-9]{32,}|-----BEGIN [A-Z ]*PRIVATE KEY-----)",
     re.IGNORECASE,
 )
 LANGFUSE_IMPORT = re.compile(
@@ -96,7 +93,7 @@ def review(
     )
 
     for path, line in additions:
-        if SECRET.search(line):
+        if any(pattern.search(line) for _, pattern in SECRET_PATTERNS):
             # Never echo the offending line to stdout/CI logs to avoid leaking credentials.
             findings.append(Finding("error", path, "", "possible hardcoded secret"))
         if path.startswith("src/") and path.endswith(".py"):

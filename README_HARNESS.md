@@ -27,7 +27,7 @@ This repository includes a lightweight development harness for building the SQL 
 - `make evaluate-fast` — deterministic PR evaluation suite with a JUnit XML artifact.
 - `make evaluate` — service-backed evaluation with a redacted JSON report; the manual workflow can optionally send scores to Langfuse.
 - `scripts/harness_telemetry.py`, `scripts/harness_run.py`, and `scripts/harness_metrics.py` — coding-harness observability kept outside `src/sql_agent/`, writing per-`run_id` redacted JSON artifacts to `HARNESS_ARTIFACT_DIR` (`artifacts/harness`).
-- `.github/workflows/harness-metrics.yml` — scheduled/manual workflow for historical harness and GitHub PR/CI timing metrics (not a required PR status check).
+- `.github/workflows/harness-metrics.yml` — scheduled/manual workflow for historical harness and GitHub PR/CI timing metrics (not a required PR status check). It downloads harness artifacts from recent `ci.yml` and `pr-review.yml` runs as history, and receives `HARNESS_LANGFUSE_*` secrets only on manual dispatch.
 - `evals/harness_cases.json` and `tests/test_harness_telemetry.py` — deterministic harness telemetry, redaction, and incident-regression evaluations.
 - `.harness/workboard.json` — current lifecycle and next-task metadata.
 - `.harness/checkpoints/` — conventions for resumable handoffs.
@@ -95,7 +95,7 @@ Langfuse outages are isolated from application behavior: the no-op fallback and 
 
 ### Coding-harness observability
 
-Coding-harness telemetry lives in `scripts/harness_telemetry.py` and `scripts/harness_run.py` (strictly outside `src/sql_agent/`). Instrumented targets (`make ci`, `make evaluate-fast`, `make review-diff`, and local-only git hooks) emit one redacted `schema_version: 1` JSON artifact per run under `HARNESS_ARTIFACT_DIR` (`artifacts/harness/<run_id>.json`).
+Coding-harness telemetry lives in `scripts/harness_telemetry.py` and `scripts/harness_run.py` (strictly outside `src/sql_agent/`). Instrumented targets (`make ci`, `make evaluate-fast`, `make evaluate`, `make review-diff`, and local-only git hooks) emit one redacted `schema_version: 1` JSON artifact per run under `HARNESS_ARTIFACT_DIR` (`artifacts/harness/<run_id>.json`).
 
 - Set `HARNESS_TELEMETRY=0` to disable harness wrapping and artifact emission locally.
 - Ordinary PR CI (`ci.yml` and `pr-review.yml`) uploads redacted artifacts with zero Langfuse credentials.

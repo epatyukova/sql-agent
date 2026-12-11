@@ -27,7 +27,8 @@ The project uses `uv` and requires both `pyproject.toml` and `uv.lock`. When dep
 - `make format` may modify Python files; `make lint` is check-only. `make check-fast` is suitable for focused local iteration, `make ci` is the CI-equivalent gate, while `make verify` includes the full standard test, architecture, and hygiene suite.
 - `make audit` and `make integrity` are additional checks and are not included in `make verify` unless the workflow explicitly requires them.
 - The pre-commit hook must stay fast and staged-file-only. The pre-push hook runs `make check-fast`; neither hook starts PostgreSQL or Ollama.
-- Ordinary CI must not require Langfuse credentials. Live evaluation may receive optional Langfuse secrets only through the manual service-backed workflow.
+- Ordinary CI must not require Langfuse credentials. Optional Langfuse secrets may reach CI only on manual dispatch: runtime `LANGFUSE_*` through the service-backed acceptance workflow, and harness `HARNESS_LANGFUSE_*` through a manually dispatched harness-metrics run. Scheduled runs stay credential-free.
+- Git hooks run their Python scripts through `uv run --locked --no-sync python`, never the system `python3`, and hook telemetry must never block a commit or push.
 - Coding-harness telemetry lives in `scripts/harness_telemetry.py` (outside `src/sql_agent/`), writes per-`run_id` redacted artifacts to `HARNESS_ARTIFACT_DIR` (`artifacts/harness`), respects `HARNESS_TELEMETRY=0`, and uses dedicated `HARNESS_LANGFUSE_*` env vars when enabled.
 
 ## Branching

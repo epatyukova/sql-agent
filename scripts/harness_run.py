@@ -32,7 +32,7 @@ from harness_telemetry import (
     parse_junit_xml,
     parse_review_summary_json,
     utc_now_iso,
-    write_harness_artifact,
+    write_redacted_harness_artifact,
 )
 
 
@@ -128,14 +128,13 @@ def run_instrumented(
         )
 
         allowed_fields = CI_ARTIFACT_FIELDS if environment == "ci" else LOCAL_ARTIFACT_FIELDS
-        write_harness_artifact(
+        _, redacted = write_redacted_harness_artifact(
             event,
             artifact_dir=artifact_dir,
             allowed_fields=allowed_fields,
-            reject_secrets=True,
         )
 
-        if not no_langfuse and stage != "hook":
+        if not no_langfuse and stage != "hook" and not redacted:
             reporter = telemetry if telemetry is not None else HarnessTelemetry()
             reporter.record_run(event)
     except Exception:
