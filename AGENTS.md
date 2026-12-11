@@ -62,6 +62,15 @@ The project uses `uv` and requires both `pyproject.toml` and `uv.lock`. When dep
 - Review changes against the active `.cursor/plans/` acceptance criteria and run the relevant checks.
 - Treat SQL safety, read-only database enforcement, result integrity, telemetry resilience, and test coverage as blocking review areas.
 
+## Parallel worktrees and agents
+
+- Assign one vertical slice to each branch or worktree. Keep the slice independently testable and reviewable.
+- Prefer disjoint file ownership. If two slices need the same file, coordinate the ownership before editing it.
+- Do not share mutable generated files, caches, local databases, evaluation artifacts, or `.env` files between worktrees.
+- An integration agent or maintainer reviews the individual changes, resolves conflicts, and combines them; implementation agents do not merge parallel work by assumption.
+- Every worktree must run the same CI-equivalent checks before integration: `make ci`, plus `make evaluate-fast` when evaluation behavior or harness files change.
+- Do not add parallel-agent automation until the CI and review gates are stable and the ownership protocol has been exercised manually.
+
 
 ## Things AGENTS get wrong
 - Do not run `uv run --no-sync` before `pyproject.toml`, `uv.lock`, and the synchronized environment exist.

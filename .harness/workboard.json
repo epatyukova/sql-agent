@@ -1,6 +1,6 @@
 {
   "active_plan": ".cursor/plans/terminal_sql_agent_plan_e3e2736f.plan.md",
-  "current_stage": "phase-8-complete",
+  "current_stage": "phase-9-complete",
   "last_verified_green_command": "UV_CACHE_DIR=/tmp/sql-agent-uv-cache RUFF_CACHE_DIR=/tmp/sql-agent-ruff-cache MYPY_CACHE_DIR=/tmp/sql-agent-mypy-cache COVERAGE_FILE=/tmp/sql-agent-coverage make ci && EVAL_ARTIFACT_DIR=/tmp/sql-agent-eval-artifacts UV_CACHE_DIR=/tmp/sql-agent-uv-cache RUFF_CACHE_DIR=/tmp/sql-agent-ruff-cache COVERAGE_FILE=/tmp/sql-agent-coverage make evaluate-fast && python3 -m json.tool .harness/workboard.json >/dev/null && git diff --check",
   "known_blocker": null,
   "next_bounded_task": "Run the full offline CI gate, review the Phase 5-8 diff, then commit it on the feature branch and open a pull request."

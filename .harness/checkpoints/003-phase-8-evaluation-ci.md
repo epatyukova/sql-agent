@@ -27,4 +27,4 @@ checks:
   - command: "UV_CACHE_DIR=/tmp/sql-agent-uv-cache RUFF_CACHE_DIR=/tmp/sql-agent-ruff-cache MYPY_CACHE_DIR=/tmp/sql-agent-mypy-cache COVERAGE_FILE=/tmp/sql-agent-coverage make ci"
     result: passed
 known_issues: []
-next_task: Run the full offline CI gate, review the Phase 5-8 diff, then commit it on the feature branch and open a pull request.
+next_task: Document safe parallel worktree and agent ownership rules before introducing any parallel-agent automation.

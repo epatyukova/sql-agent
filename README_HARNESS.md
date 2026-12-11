@@ -23,6 +23,7 @@ This repository includes a lightweight development harness for building the SQL 
 - `scripts/review_diff.py` — changed-line checks for unsafe SQL, write statements, secret exposure, direct Langfuse imports, and missing tests.
 - `.githooks/pre-commit` — fast staged-file checks for formatting, lint, secrets, and generated artifacts.
 - `.githooks/pre-push` — offline `make check-fast` gate; it does not require PostgreSQL or Ollama.
+- `AGENTS.md` — safe worktree and parallel-agent guidance; automation is intentionally deferred.
 - `make evaluate-fast` — deterministic PR evaluation suite with a JUnit XML artifact.
 - `make evaluate` — service-backed evaluation with a redacted JSON report; the manual workflow can optionally send scores to Langfuse.
 - `.harness/workboard.json` — current lifecycle and next-task metadata.
