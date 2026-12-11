@@ -2,4 +2,4 @@
 set -eu
 
 echo "Running offline pre-push checks..."
-make check-fast
+uv run --locked --no-sync python scripts/harness_run.py --stage hook --command "hook pre-push" --no-langfuse -- make check-fast

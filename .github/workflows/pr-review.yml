@@ -36,14 +36,16 @@ jobs:
       - name: Install locked dependencies
         run: uv sync --locked --all-groups
 
-      - name: Run project checks
-        run: make ci
-
-      - name: Run dependency and secret checks
-        run: make security
-
       - name: Review changed code for project risks
         env:
           BASE_REF: origin/${{ github.base_ref || 'main' }}
           HEAD_REF: ${{ github.event.pull_request.head.sha || github.sha }}
-        run: python scripts/review_diff.py --base "$BASE_REF" --head "$HEAD_REF"
+        run: make review-diff BASE_REF="$BASE_REF" HEAD_REF="$HEAD_REF"
+
+      - name: Upload redacted harness review artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: harness-review-artifacts
+          path: artifacts/harness/harness-*.json
+          if-no-files-found: ignore
