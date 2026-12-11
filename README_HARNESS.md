@@ -10,7 +10,7 @@ This repository includes a lightweight development harness for building the SQL 
 - CI-equivalent gate: `make ci` runs the fast checks plus lockfile and secret integrity checks.
 - Provider boundary: the current application uses its configured local model runtime; provider-specific integration remains outside the offline unit-test gate.
 - Services: PostgreSQL/Pagila is Dockerized; acceptance tests are service-dependent.
-- Current gaps: branch protection is not configured yet; the live acceptance workflow is manual because it downloads and starts the local model runtime.
+- Current gaps: the live acceptance workflow is manual because it downloads and starts the local model runtime; automated PR review is deterministic/static and still benefits from human review or optional Cursor Bugbot/Codex review.
 
 ## What exists
 
@@ -18,6 +18,9 @@ This repository includes a lightweight development harness for building the SQL 
 - `.cursor/rules/` — persistent project and testing rules.
 - `.cursor/commands/` — reusable `/test`, `/tdd`, `/evaluate`, and `/checkpoint` workflows.
 - `.cursor/commands/review.md` and `.cursor/commands/pr.md` — independent review and PR-summary workflows that do not mutate or publish changes.
+- `.github/workflows/codeql.yml` — CodeQL analysis for Python on pull requests, pushes to `main`, and a weekly schedule.
+- `.github/workflows/pr-review.yml` — non-mutating PR gate combining project checks, security checks, and the deterministic risk scanner in `scripts/review_diff.py`.
+- `scripts/review_diff.py` — changed-line checks for unsafe SQL, write statements, secret exposure, direct Langfuse imports, and missing tests.
 - `.harness/workboard.json` — current lifecycle and next-task metadata.
 - `.harness/checkpoints/` — conventions for resumable handoffs.
 - `evals/cases.json` — behavioral evaluation cases for questions, follow-ups, and no-fabrication behavior.
@@ -50,6 +53,8 @@ The harness is deliberately outside the future runtime agent. It does not provid
 5. Use `/checkpoint` to record exact checks, known issues, the next task, and the active `.cursor/plans/` file.
 6. Run `/review` from a separate context before merging any change to `main`.
 
+Pull requests also run CodeQL and the project-specific automated reviewer. These workflows report findings only; they do not edit, merge, or push code.
+
 Evaluation cases should grade behavior and result semantics rather than exact SQL formatting. Failed queries and empty results must remain distinct, and the agent must never invent rows.
 
 ## Observability
@@ -67,7 +72,7 @@ session
     └── response formatting
 ```
 
-The runtime agent is not implemented yet, so the evaluation adapter and detailed observation calls will be connected as those components are added.
+The runtime agent is implemented; evaluation traces and scores are emitted best-effort when Langfuse credentials are configured.
 
 ## Checks
 
