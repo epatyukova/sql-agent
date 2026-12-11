@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import subprocess
 import sys
 from pathlib import Path
 
@@ -69,9 +70,33 @@ def scan_repository(root: Path) -> list[str]:
     return findings
 
 
+def scan_staged(root: Path) -> list[str]:
+    result = subprocess.run(
+        ["git", "diff", "--cached", "--name-only", "--diff-filter=ACMR", "-z"],
+        check=True,
+        capture_output=True,
+    )
+    findings: list[str] = []
+    for raw_path in result.stdout.decode().split("\0"):
+        if not raw_path:
+            continue
+        path = root / raw_path
+        if not path.is_file() or path.suffix.lower() not in TEXT_EXTENSIONS:
+            continue
+        try:
+            content = path.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            continue
+        for line_no, line in enumerate(content.splitlines(), start=1):
+            for label, pattern in SECRET_PATTERNS:
+                if pattern.search(line):
+                    findings.append(f"{raw_path}:{line_no}: potential {label}")
+    return findings
+
+
 def main() -> int:
     root = Path(__file__).resolve().parent.parent
-    findings = scan_repository(root)
+    findings = scan_staged(root) if "--staged" in sys.argv[1:] else scan_repository(root)
     if findings:
         for finding in findings:
             print(f"SECRET CHECK FAILED: {finding}", file=sys.stderr)
