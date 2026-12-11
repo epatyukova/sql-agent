@@ -48,12 +48,14 @@ The harness is deliberately outside the future runtime agent. It does not provid
 
 ## Development loop
 
-1. Define one bounded slice in Cursor Plan Mode; plans are stored under `.cursor/plans/`.
+1. Plan one bounded slice in Cursor Plan Mode; `.cursor/plans/` is the only plan source of truth.
 2. Use `/tdd` to add a focused test before implementation where practical.
-3. Run `/test` for formatting, linting, typing, and unit tests.
+3. Implement the smallest slice and run `/test`.
 4. Run `/evaluate` when the slice changes agent behavior.
-5. Use `/checkpoint` to record exact checks, known issues, the next task, and the active `.cursor/plans/` file.
-6. Run `/review` from a separate context before merging any change to `main`.
+5. Run `/review` from a separate context before merging any change to `main`.
+6. Use `/checkpoint` to record exact checks, known issues, the next task, and the active plan.
+
+The workflow is: `Plan → TDD slice → Implement → Evaluate → Review → Checkpoint`.
 
 Pull requests also run CodeQL and the project-specific automated reviewer. These workflows report findings only; they do not edit, merge, or push code.
 

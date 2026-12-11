@@ -34,8 +34,9 @@ The project uses `uv` and requires both `pyproject.toml` and `uv.lock`. When dep
 
 ## Planning and decision history
 
-- Keep bounded plans under Cursor's native `.cursor/plans/` directory and resumable handoffs under `.harness/checkpoints/`.
-- Use `.harness/workboard.json` as coordination metadata; its `active_plan` should point to the current `.cursor/plans/` file.
+- Keep bounded plans only under Cursor's native `.cursor/plans/` directory. Do not create or maintain a second plan directory under `.harness/`.
+- Use `.harness/checkpoints/` for resumable handoffs and `.harness/workboard.json` only for `active_plan`, `current_stage`, `last_verified_green_command`, `known_blocker`, and `next_bounded_task`.
+- Follow the workflow: Plan → TDD slice → Implement → Evaluate → Review → Checkpoint.
 - Keep this file as a repository map. Put detailed behavior in source modules, tests, and plans.
 
 

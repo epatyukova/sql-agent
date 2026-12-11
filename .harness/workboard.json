@@ -1,14 +1,7 @@
 {
-  "project": "sql-agent",
-  "stage": "verify",
   "active_plan": ".cursor/plans/terminal_sql_agent_plan_e3e2736f.plan.md",
-  "latest_checkpoint": ".harness/checkpoints/001-initial-agent-implementation.md",
-  "status": "complete",
-  "last_green": {
-    "command": "SQL_AGENT_REQUIRE_LIVE=1 make verify && make evaluate && make integrity",
-    "result": "passed",
-    "notes": "53 offline unit tests, 2 live acceptance tests, 6/6 live behavioral eval turns against Pagila PG18 + Ollama qwen2.5-coder:3b, ruff, mypy strict, import-linter, deptry, vulture, and secret scan all passed."
-  },
-  "next": "Run make evaluate and make run with live Langfuse credentials in .env, then inspect and audit the live traces and evaluation scores in Langfuse.",
-  "updated_by": "agent"
+  "current_stage": "phase-7-complete",
+  "last_verified_green_command": "UV_CACHE_DIR=/tmp/sql-agent-uv-cache RUFF_CACHE_DIR=/tmp/sql-agent-ruff-cache MYPY_CACHE_DIR=/tmp/sql-agent-mypy-cache COVERAGE_FILE=/tmp/sql-agent-coverage make ci",
+  "known_blocker": null,
+  "next_bounded_task": "Run the full offline CI gate, review the Phase 5-7 diff, then commit it on the feature branch and open a pull request."
 }
