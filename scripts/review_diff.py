@@ -7,10 +7,12 @@ CodeQL and human review; it never edits files or attempts to merge a PR.
 from __future__ import annotations
 
 import argparse
+import json
 import re
 import subprocess
 import sys
 from dataclasses import dataclass
+from pathlib import Path
 
 
 @dataclass(frozen=True)
@@ -51,7 +53,6 @@ LANGFUSE_IMPORT = re.compile(
 )
 ALLOWED_LANGFUSE_MODULES = {
     "src/sql_agent/telemetry.py",
-    "src/sql_agent/harness_telemetry.py",
 }
 
 
@@ -141,15 +142,35 @@ def review(
     return findings
 
 
+def write_summary_json(path: Path, findings: list[Finding]) -> None:
+    errors = sum(finding.severity == "error" for finding in findings)
+    warnings = len(findings) - errors
+    path.parent.mkdir(parents=True, exist_ok=True)
+    summary = {
+        "review_errors": errors,
+        "review_warnings": warnings,
+        "findings_total": len(findings),
+    }
+    path.write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--base", required=True)
     parser.add_argument("--head", required=True)
+    parser.add_argument(
+        "--summary-json",
+        type=Path,
+        default=None,
+        help="Optional path to write a redacted JSON finding count summary.",
+    )
     args = parser.parse_args()
 
     additions = changed_lines(args.base, args.head)
     paths = changed_files(args.base, args.head)
     findings = review(additions, changed_paths=paths)
+    if args.summary_json is not None:
+        write_summary_json(args.summary_json, findings)
     if not findings:
         print("Project PR review passed: no high-risk findings in changed lines.")
         return 0

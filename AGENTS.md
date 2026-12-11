@@ -28,6 +28,7 @@ The project uses `uv` and requires both `pyproject.toml` and `uv.lock`. When dep
 - `make audit` and `make integrity` are additional checks and are not included in `make verify` unless the workflow explicitly requires them.
 - The pre-commit hook must stay fast and staged-file-only. The pre-push hook runs `make check-fast`; neither hook starts PostgreSQL or Ollama.
 - Ordinary CI must not require Langfuse credentials. Live evaluation may receive optional Langfuse secrets only through the manual service-backed workflow.
+- Coding-harness telemetry lives in `scripts/harness_telemetry.py` (outside `src/sql_agent/`), writes per-`run_id` redacted artifacts to `HARNESS_ARTIFACT_DIR` (`artifacts/harness`), respects `HARNESS_TELEMETRY=0`, and uses dedicated `HARNESS_LANGFUSE_*` env vars when enabled.
 
 ## Branching
 - Keep the default branch stable. Once the repository has an initial commit, start each independent change on a short-lived branch from the latest default branch. The initial repository bootstrap can go directly on the default branch.

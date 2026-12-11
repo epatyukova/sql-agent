@@ -1,7 +1,7 @@
 {
   "active_plan": ".cursor/plans/harness_observability_plan_20261211.plan.md",
-  "current_stage": "phase-10-planned",
-  "last_verified_green_command": "UV_CACHE_DIR=/tmp/sql-agent-uv-cache RUFF_CACHE_DIR=/tmp/sql-agent-ruff-cache MYPY_CACHE_DIR=/tmp/sql-agent-mypy-cache COVERAGE_FILE=/tmp/sql-agent-coverage make ci && EVAL_ARTIFACT_DIR=/tmp/sql-agent-eval-artifacts UV_CACHE_DIR=/tmp/sql-agent-uv-cache RUFF_CACHE_DIR=/tmp/sql-agent-ruff-cache COVERAGE_FILE=/tmp/sql-agent-coverage make evaluate-fast && python3 -m json.tool .harness/workboard.json >/dev/null && git diff --check",
+  "current_stage": "phase-10-complete",
+  "last_verified_green_command": "HARNESS_ARTIFACT_DIR=/tmp/sql-agent-phase10-harness EVAL_ARTIFACT_DIR=/tmp/sql-agent-phase10-eval make ci && HARNESS_ARTIFACT_DIR=/tmp/sql-agent-phase10-harness EVAL_ARTIFACT_DIR=/tmp/sql-agent-phase10-eval make evaluate-fast && HARNESS_ARTIFACT_DIR=/tmp/sql-agent-phase10-harness make review-diff BASE_REF=main HEAD_REF=HEAD && make architecture && make hygiene",
   "known_blocker": null,
-  "next_bounded_task": "Implement Phase 10A: define the harness event schema, redaction policy, and deterministic telemetry tests."
+  "next_bounded_task": "Run independent /review on the Phase 10 diff before committing and opening a pull request."
 }

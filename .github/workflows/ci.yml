@@ -47,3 +47,11 @@ jobs:
         with:
           name: deterministic-evaluation-results
           path: artifacts/evaluation-fast.xml
+
+      - name: Upload redacted harness telemetry artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: harness-ci-artifacts
+          path: artifacts/harness/harness-*.json
+          if-no-files-found: ignore

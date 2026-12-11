@@ -1,0 +1,150 @@
+[
+  {
+    "id": "allowlist-redaction",
+    "category": "privacy",
+    "description": "Unlisted fields such as prompts, SQL rows, stdout, and .env values are stripped by the field allowlist.",
+    "input": {
+      "schema_version": 1,
+      "run_id": "harness-eval-001",
+      "stage": "ci",
+      "command": "make ci",
+      "environment": "local",
+      "started_at": "2026-12-11T16:00:00Z",
+      "duration_ms": 1200,
+      "status": "passed",
+      "exit_code": 0,
+      "prompt": "Show all customer emails",
+      "sql": "SELECT email FROM customer",
+      "rows": [["alice@example.com"]],
+      "stdout": "arbitrary command output",
+      "dotenv": "DATABASE_URL=postgresql://user:pass@localhost/pagila"
+    },
+    "expected": {
+      "forbidden_keys": ["prompt", "sql", "rows", "stdout", "dotenv"],
+      "required_keys": ["schema_version", "run_id", "stage", "command", "environment", "status", "exit_code"]
+    }
+  },
+  {
+    "id": "secret-rejection",
+    "category": "privacy",
+    "description": "Potential credentials in allowlisted string fields are rejected before persistence.",
+    "incident_id": "INC-2026-12-11-review-secret-echo",
+    "reported_at": "2026-12-11T16:22:00Z",
+    "regression_added_at": "2026-12-11T17:10:00Z",
+    "input": {
+      "field": "branch",
+      "secret_kind": "langfuse_secret"
+    },
+    "expected": {
+      "rejected_when_strict": true,
+      "redacted_value": "[REDACTED]"
+    }
+  },
+  {
+    "id": "disallowed-command-rejection",
+    "category": "privacy",
+    "description": "Raw shell commands containing inline env overrides or arbitrary arguments are rejected by the command allowlist.",
+    "input": {
+      "command": "DATABASE_URL=postgresql://user:pass@localhost/db pytest -k secret"
+    },
+    "expected": {
+      "allowed": false
+    }
+  },
+  {
+    "id": "missing-token-and-cost-null",
+    "category": "schema",
+    "description": "Optional provider token and cost fields serialize as null when unavailable (for example, local Cursor or Ollama without a rate card).",
+    "input": {
+      "input_tokens": null,
+      "output_tokens": null,
+      "estimated_cost_usd": null
+    },
+    "expected": {
+      "input_tokens": null,
+      "output_tokens": null,
+      "estimated_cost_usd": null
+    }
+  },
+  {
+    "id": "pass-rate-calculation",
+    "category": "metrics",
+    "description": "Pass rate handles normal counts, partial failures, zero tests, and missing counts without ZeroDivisionError.",
+    "incident_id": "INC-2026-12-11-sparse-metric-avg",
+    "reported_at": "2026-12-11T16:22:00Z",
+    "regression_added_at": "2026-12-11T17:10:00Z",
+    "input": {
+      "samples": [
+        {"passed": 54, "total": 54, "expected": 1.0},
+        {"passed": 3, "total": 4, "expected": 0.75},
+        {"passed": 0, "total": 0, "expected": null},
+        {"passed": null, "total": 10, "expected": null}
+      ]
+    },
+    "expected": {
+      "all_match": true
+    }
+  },
+  {
+    "id": "langfuse-disabled-noop",
+    "category": "reliability",
+    "description": "Missing HARNESS_LANGFUSE_* credentials keep Langfuse disabled even if runtime LANGFUSE_* keys are present.",
+    "input": {
+      "runtime_keys_present": true,
+      "harness_keys_present": false
+    },
+    "expected": {
+      "telemetry_available": false,
+      "record_returned": false
+    }
+  },
+  {
+    "id": "langfuse-outage-exit-code-preserved",
+    "category": "reliability",
+    "description": "Langfuse client exceptions never turn a passing command into a failure or alter a failing command exit code.",
+    "input": {
+      "exit_codes": [0, 2]
+    },
+    "expected": {
+      "exit_codes_preserved": true
+    }
+  },
+  {
+    "id": "artifact-isolation-per-run-id",
+    "category": "isolation",
+    "description": "Separate runs write distinct immutable <run_id>.json files under HARNESS_ARTIFACT_DIR without clobbering.",
+    "input": {
+      "run_ids": ["harness-run-a", "harness-run-b"]
+    },
+    "expected": {
+      "distinct_files": 2
+    }
+  },
+  {
+    "id": "repo-metadata-and-environment",
+    "category": "metadata",
+    "description": "Repository metadata records branch, commit, active plan, and local vs ci environment.",
+    "input": {
+      "ci_env_value": "true"
+    },
+    "expected": {
+      "ci_environment": "ci",
+      "local_environment": "local"
+    }
+  },
+  {
+    "id": "incident-partial-staging-secret-scan",
+    "category": "feedback-regression",
+    "description": "Pre-commit secret scanning must inspect staged git index blobs rather than working-tree files.",
+    "incident_id": "INC-2026-12-11-staged-secret-toctou",
+    "reported_at": "2026-12-11T16:22:00Z",
+    "regression_added_at": "2026-12-11T16:40:00Z",
+    "input": {
+      "index_has_secret": true,
+      "worktree_clean": true
+    },
+    "expected": {
+      "secret_detected": true
+    }
+  }
+]

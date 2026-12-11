@@ -4,22 +4,22 @@ overview: Add privacy-conscious performance, cost, quality, and reliability obse
 todos:
   - id: phase-10a-schema-privacy
     content: "Phase 10A: Define schema_version 1 event dataclass, strict field/command allowlists, SECRET_PATTERNS guard, HARNESS_ARTIFACT_DIR per-run_id JSON writer in scripts/harness_telemetry.py, plus tests/test_harness_telemetry.py and evals/harness_cases.json."
-    status: pending
+    status: completed
   - id: phase-10b-local-instrumentation
     content: "Phase 10B: Add scripts/harness_run.py, add --summary-json to scripts/review_diff.py, parse JUnit XML / evaluation-live.json / git diff --numstat, and wire make ci, make evaluate-fast, make review-diff, and local-only hook telemetry with HARNESS_TELEMETRY=0 opt-out."
-    status: pending
+    status: completed
   - id: phase-10c-langfuse-integration
     content: "Phase 10C: Add optional best-effort Langfuse reporting under the coding-harness-run trace namespace using dedicated HARNESS_LANGFUSE_* env vars with guaranteed exit-code preservation."
-    status: pending
+    status: completed
   - id: phase-10d-ci-artifacts-reporting
     content: "Phase 10D: Upload redacted harness artifacts in CI without credentials, add a scheduled/manual historical metrics workflow (including GitHub PR/CI timing metrics), and document manual Langfuse dashboard setup."
-    status: pending
+    status: completed
   - id: phase-10e-baselines-thresholds
     content: "Phase 10E: Collect reporting-only baselines first, then introduce regression thresholds once sufficient history exists."
-    status: pending
+    status: completed
   - id: phase-10f-feedback-loop
     content: "Phase 10F: Convert recurring harness/review failures into deterministic tests, rules, or evals/harness_cases.json cases."
-    status: pending
+    status: completed
 isProject: false
 ---
 

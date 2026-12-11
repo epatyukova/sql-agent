@@ -35,9 +35,9 @@ def test_review_diff_langfuse_import_scoped_to_src() -> None:
     # Non-src files and string literals should not be flagged.
     benign = [
         ("scripts/review_diff.py", 'if "from langfuse" in line or "import langfuse" in line:'),
+        ("scripts/harness_telemetry.py", "from langfuse import Langfuse"),
         ("README.md", "Do not use `from langfuse import get_client` directly."),
         ("src/sql_agent/telemetry.py", "from langfuse import get_client"),
-        ("src/sql_agent/harness_telemetry.py", "import langfuse"),
     ]
     assert review_diff.review(benign, changed_paths={"tests/test_telemetry.py"}) == []
 
@@ -173,6 +173,7 @@ def test_check_secrets_scans_pem_and_key_files(tmp_path: Path) -> None:
 
 
 def test_pre_commit_skips_ruff_without_python_and_runs_with_python(
+    tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     pre_commit = _load_script("pre_commit")
@@ -182,6 +183,7 @@ def test_pre_commit_skips_ruff_without_python_and_runs_with_python(
         commands.append(command)
         return 0
 
+    monkeypatch.setenv("HARNESS_ARTIFACT_DIR", str(tmp_path))
     monkeypatch.setattr(pre_commit, "run", _fake_run)
     monkeypatch.setattr(pre_commit, "staged_files", lambda: ["README.md"])
     assert pre_commit.main() == 0
@@ -194,3 +196,4 @@ def test_pre_commit_skips_ruff_without_python_and_runs_with_python(
     assert len(commands) == 4
     assert any("ruff" in cmd and "format" in cmd for cmd in commands)
     assert any("ruff" in cmd and "check" in cmd for cmd in commands)
+    assert len(list(tmp_path.glob("harness-*.json"))) == 2
