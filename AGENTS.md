@@ -51,6 +51,7 @@ The project uses `uv` and requires both `pyproject.toml` and `uv.lock`. When dep
 ## Review policy
 
 - The implementation agent must not be the sole authority that declares its own work complete.
+- Run `/review` from a separate context before merging any change to `main`.
 - Review changes against the active `.cursor/plans/` acceptance criteria and run the relevant checks.
 - Treat SQL safety, read-only database enforcement, result integrity, telemetry resilience, and test coverage as blocking review areas.
 
