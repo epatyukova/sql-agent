@@ -17,6 +17,7 @@ This repository includes a lightweight development harness for building the SQL 
 - `AGENTS.md` — short repository map and development conventions.
 - `.cursor/rules/` — persistent project and testing rules.
 - `.cursor/commands/` — reusable `/test`, `/tdd`, `/evaluate`, and `/checkpoint` workflows.
+- `.cursor/commands/review.md` and `.cursor/commands/pr.md` — independent review and PR-summary workflows that do not mutate or publish changes.
 - `.harness/workboard.json` — current lifecycle and next-task metadata.
 - `.harness/checkpoints/` — conventions for resumable handoffs.
 - `evals/cases.json` — behavioral evaluation cases for questions, follow-ups, and no-fabrication behavior.
@@ -47,6 +48,7 @@ The harness is deliberately outside the future runtime agent. It does not provid
 3. Run `/test` for formatting, linting, typing, and unit tests.
 4. Run `/evaluate` when the slice changes agent behavior.
 5. Use `/checkpoint` to record exact checks, known issues, the next task, and the active `.cursor/plans/` file.
+6. Run `/review` from a separate context before merging any change to `main`.
 
 Evaluation cases should grade behavior and result semantics rather than exact SQL formatting. Failed queries and empty results must remain distinct, and the agent must never invent rows.
 
