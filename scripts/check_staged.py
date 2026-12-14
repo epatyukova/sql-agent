@@ -30,6 +30,7 @@ FORBIDDEN_PARTS = {
     ".ruff_cache",
     ".venv",
     "__pycache__",
+    "artifacts",
     "build",
     "dist",
     "htmlcov",

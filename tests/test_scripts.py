@@ -235,6 +235,7 @@ def test_check_staged_blocks_forbidden_paths_and_allows_safe_paths() -> None:
         ".coverage",
         ".DS_Store",
         "notes.swp",
+        "artifacts/evaluation-live.json",
         ".venv/lib/python3.11/site.py",
         ".mutmut-cache/data",
         "backups/pagila.dump",

@@ -14,6 +14,8 @@ jobs:
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Set up Python
         uses: actions/setup-python@v5
@@ -29,18 +31,17 @@ jobs:
       - name: Install locked dependencies
         run: uv sync --locked --all-groups
 
-      - name: Install local model runtime
-        run: curl -fsSL https://ollama.com/install.sh | sh
-
       - name: Start local model runtime
+        env:
+          OLLAMA_IMAGE: ollama/ollama:0.40.22
         run: |
-          ollama serve > /tmp/ollama.log 2>&1 &
+          docker run -d --name ollama -p 127.0.0.1:11434:11434 "$OLLAMA_IMAGE"
           for attempt in $(seq 1 30); do
             curl --fail --silent http://127.0.0.1:11434/api/tags >/dev/null && break
             sleep 2
           done
           curl --fail --silent http://127.0.0.1:11434/api/tags >/dev/null
-          ollama pull qwen2.5-coder:3b
+          docker exec ollama ollama pull qwen2.5-coder:3b
 
       - name: Start Pagila
         run: make db-up
@@ -49,6 +50,26 @@ jobs:
         env:
           SQL_AGENT_REQUIRE_LIVE: "1"
         run: make acceptance
+
+      - name: Run service-backed behavioral evaluations
+        env:
+          EVAL_REPORT: artifacts/evaluation-live.json
+          EVAL_ARGS: --redact-notes
+          LANGFUSE_PUBLIC_KEY: ${{ secrets.LANGFUSE_PUBLIC_KEY }}
+          LANGFUSE_SECRET_KEY: ${{ secrets.LANGFUSE_SECRET_KEY }}
+          LANGFUSE_BASE_URL: ${{ secrets.LANGFUSE_BASE_URL }}
+        run: make evaluate
+
+      - name: Upload evaluation results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: service-backed-evaluation-results
+          path: artifacts/evaluation-live.json
+
+      - name: Collect model-runtime log
+        if: always()
+        run: docker logs ollama > /tmp/ollama.log 2>&1 || true
 
       - name: Upload model-runtime log
         if: always()

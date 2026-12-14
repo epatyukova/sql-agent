@@ -1,4 +1,7 @@
-.PHONY: check-fast ci bootstrap format lint type test acceptance architecture hygiene audit security review-diff pre-commit integrity verify run evaluate db-up db-down db-reset
+.PHONY: check-fast ci evaluate-fast bootstrap format lint type test acceptance architecture hygiene audit security review-diff pre-commit integrity verify run evaluate db-up db-down db-reset
+
+EVAL_ARTIFACT_DIR ?= artifacts
+EVAL_ARGS ?=
 
 bootstrap:
 	uv sync --locked --all-groups
@@ -11,6 +14,10 @@ check-fast:
 	uv run --locked --no-sync pytest -m "not acceptance"
 
 ci: check-fast integrity
+
+evaluate-fast:
+	mkdir -p "$(EVAL_ARTIFACT_DIR)"
+	uv run --locked --no-sync pytest -m "not acceptance" tests/test_validation.py tests/test_agent.py tests/test_evaluation.py tests/test_formatting.py tests/test_llm.py tests/test_telemetry.py --junitxml="$(EVAL_ARTIFACT_DIR)/evaluation-fast.xml"
 
 format:
 	uv run --locked --no-sync ruff format src tests scripts
@@ -59,7 +66,8 @@ run:
 	uv run --locked --no-sync python -m sql_agent
 
 evaluate:
-	uv run --locked --no-sync python -m sql_agent.evaluation
+	mkdir -p "$(EVAL_ARTIFACT_DIR)"
+	uv run --locked --no-sync python -m sql_agent.evaluation --report "$${EVAL_REPORT:-$(EVAL_ARTIFACT_DIR)/evaluation-live.json}" $(EVAL_ARGS)
 
 db-up:
 	docker compose up -d --wait
