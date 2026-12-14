@@ -19,10 +19,10 @@ This repository includes a lightweight development harness for building the SQL 
 - `.cursor/commands/` — reusable `/test`, `/tdd`, `/evaluate`, and `/checkpoint` workflows.
 - `.cursor/commands/review.md` and `.cursor/commands/pr.md` — independent review and PR-summary workflows that do not mutate or publish changes.
 - `.github/workflows/codeql.yml` — CodeQL analysis for Python on pull requests, pushes to `main`, and a weekly schedule.
-- `.github/workflows/pr-review.yml` — non-mutating PR gate combining project checks, security checks, and the deterministic risk scanner in `scripts/review_diff.py`.
+- `.github/workflows/pr-review.yml` — required, non-mutating PR gate that runs the deterministic risk scanner in `scripts/review_diff.py`, loaded from the base branch so a PR cannot change the rules applied to itself. Tests and audits stay in `ci.yml` and `security.yml`.
 - `scripts/review_diff.py` — changed-line checks for unsafe SQL, write statements, secret exposure, direct Langfuse imports, and missing tests.
-- `.githooks/pre-commit` — fast staged-file checks for formatting, lint, secrets, and generated artifacts.
-- `.githooks/pre-push` — offline `make check-fast` gate; it does not require PostgreSQL or Ollama.
+- `.githooks/pre-commit` — fast staged-file checks for formatting, lint, secrets, and generated artifacts, run against the staged index content rather than working-tree files.
+- `.githooks/pre-push` — offline (`UV_OFFLINE=1`) `make check-fast` gate; it does not require PostgreSQL or Ollama. It checks the current checkout and warns when that differs from the commits being pushed.
 - `AGENTS.md` — safe worktree and parallel-agent guidance; automation is intentionally deferred.
 - `make evaluate-fast` — deterministic PR evaluation suite with a JUnit XML artifact.
 - `make evaluate` — service-backed evaluation with a redacted JSON report; the manual workflow can optionally send scores to Langfuse.
