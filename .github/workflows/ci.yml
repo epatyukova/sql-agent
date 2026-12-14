@@ -20,6 +20,8 @@ jobs:
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Set up Python
         uses: actions/setup-python@v5
@@ -33,16 +35,18 @@ jobs:
           enable-cache: true
 
       - name: Install locked dependencies
+        id: deps
         run: uv sync --locked --all-groups
 
       - name: Run CI gate
         run: make ci
 
       - name: Run deterministic evaluation suite
+        if: ${{ !cancelled() && steps.deps.outcome == 'success' }}
         run: make evaluate-fast
 
       - name: Upload deterministic evaluation results
-        if: always()
+        if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v4
         with:
           name: deterministic-evaluation-results

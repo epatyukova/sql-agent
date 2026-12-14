@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import os
-from collections.abc import Iterator
-from contextlib import contextmanager, suppress
+import sys
+from collections.abc import Callable, Iterator
+from contextlib import ExitStack, contextmanager, suppress
 from dataclasses import dataclass
 from typing import Any
 
@@ -36,6 +37,39 @@ class TelemetryConfig:
 class _NoopObservation:
     def update(self, **_: Any) -> None:
         return
+
+
+class _SafeObservation:
+    """Forward updates to the SDK observation without letting SDK errors escape."""
+
+    def __init__(self, observation: Any) -> None:
+        self._observation = observation
+
+    def update(self, **kwargs: Any) -> None:
+        with suppress(Exception):
+            self._observation.update(**kwargs)
+
+
+@contextmanager
+def _best_effort(enter: Callable[[ExitStack], Any]) -> Iterator[Any]:
+    """Yield exactly once; SDK failures degrade to a no-op, application errors propagate."""
+    stack = ExitStack()
+    try:
+        observation = enter(stack)
+    except Exception:
+        with suppress(Exception):
+            stack.close()
+        yield _NoopObservation()
+        return
+    try:
+        yield _SafeObservation(observation)
+    except BaseException:
+        exc_type, exc_value, exc_tb = sys.exc_info()
+        with suppress(Exception):
+            stack.__exit__(exc_type, exc_value, exc_tb)
+        raise
+    with suppress(Exception):
+        stack.close()
 
 
 class Telemetry:
@@ -73,26 +107,30 @@ class Telemetry:
         if not self.available:
             yield _NoopObservation()
             return
-        try:
-            with self._client.start_as_current_observation(
-                as_type="agent",
-                name="sql-agent-turn",
-                input={"question": question},
-                metadata=metadata,
-            ) as observation:
-                try:
-                    from langfuse import propagate_attributes
 
-                    with propagate_attributes(
+        def enter(stack: ExitStack) -> Any:
+            observation = stack.enter_context(
+                self._client.start_as_current_observation(
+                    as_type="agent",
+                    name="sql-agent-turn",
+                    input={"question": question},
+                    metadata=metadata,
+                )
+            )
+            with suppress(Exception):
+                from langfuse import propagate_attributes
+
+                stack.enter_context(
+                    propagate_attributes(
                         session_id=session_id,
                         tags=tags,
                         trace_name="sql-agent-turn",
-                    ):
-                        yield observation
-                except Exception:
-                    yield observation
-        except Exception:
-            yield _NoopObservation()
+                    )
+                )
+            return observation
+
+        with _best_effort(enter) as observation:
+            yield observation
 
     @contextmanager
     def observe(
@@ -106,16 +144,17 @@ class Telemetry:
         if not self.available:
             yield _NoopObservation()
             return
-        try:
-            with self._client.start_as_current_observation(
-                as_type=kind,
-                name=name,
-                input=input,
-                metadata=metadata,
-            ) as observation:
-                yield observation
-        except Exception:
-            yield _NoopObservation()
+        with _best_effort(
+            lambda stack: stack.enter_context(
+                self._client.start_as_current_observation(
+                    as_type=kind,
+                    name=name,
+                    input=input,
+                    metadata=metadata,
+                )
+            )
+        ) as observation:
+            yield observation
 
     @contextmanager
     def generation(
@@ -130,18 +169,19 @@ class Telemetry:
         if not self.available:
             yield _NoopObservation()
             return
-        try:
-            with self._client.start_as_current_observation(
-                as_type="generation",
-                name=name,
-                model=model,
-                input=input,
-                model_parameters=model_parameters,
-                metadata=metadata,
-            ) as observation:
-                yield observation
-        except Exception:
-            yield _NoopObservation()
+        with _best_effort(
+            lambda stack: stack.enter_context(
+                self._client.start_as_current_observation(
+                    as_type="generation",
+                    name=name,
+                    model=model,
+                    input=input,
+                    model_parameters=model_parameters,
+                    metadata=metadata,
+                )
+            )
+        ) as observation:
+            yield observation
 
     def score_current_trace(
         self,

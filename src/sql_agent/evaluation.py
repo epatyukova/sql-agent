@@ -367,7 +367,12 @@ def run_evaluation(
     return reports
 
 
-def _print_report(reports: Sequence[EvalTurnReport], console: Console) -> None:
+def _print_report(
+    reports: Sequence[EvalTurnReport],
+    console: Console,
+    *,
+    redact_notes: bool = False,
+) -> None:
     table = Table(title="SQL Agent Behavioral Evaluation", show_header=True, header_style="bold")
     table.add_column("Case")
     table.add_column("Turn")
@@ -384,7 +389,7 @@ def _print_report(reports: Sequence[EvalTurnReport], console: Console) -> None:
             report.expected_outcome.value,
             report.actual_outcome.value,
             status,
-            report.notes,
+            "(redacted)" if redact_notes and report.notes else report.notes,
         )
     console.print(table)
 
@@ -398,6 +403,11 @@ def main() -> int:
         "--report",
         type=Path,
         help="Write a redacted JSON evaluation report to this path.",
+    )
+    parser.add_argument(
+        "--redact-notes",
+        action="store_true",
+        help="Hide per-turn notes, which may contain model output or row values.",
     )
     args = parser.parse_args()
     console = Console()
@@ -421,7 +431,7 @@ def main() -> int:
         reference_db=runtime.database,
         telemetry=runtime.telemetry,
     )
-    _print_report(reports, console)
+    _print_report(reports, console, redact_notes=args.redact_notes)
     if args.report is not None:
         write_evaluation_report(args.report, reports)
         console.print(f"Evaluation report written to {args.report}")

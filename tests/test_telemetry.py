@@ -121,3 +121,50 @@ def test_telemetry_never_raises_on_langfuse_outage() -> None:
         gen.update(output={"ok": True})
     telemetry.score_current_trace(name="outcome_match", value=1.0)
     telemetry.flush()
+
+
+class _BrokenUpdateClient:
+    """Enters observations normally, but their updates and cleanup fail."""
+
+    def __init__(self) -> None:
+        self.exits: list[type[BaseException] | None] = []
+
+    @contextmanager
+    def start_as_current_observation(self, **_: Any) -> Iterator[Any]:
+        class _Observation:
+            def update(self, **__: Any) -> None:
+                raise RuntimeError("langfuse update failed")
+
+        try:
+            yield _Observation()
+        except BaseException as exc:
+            self.exits.append(type(exc))
+            raise
+        else:
+            self.exits.append(None)
+        raise RuntimeError("langfuse exit failed")
+
+
+def test_telemetry_sdk_failures_after_entering_never_abort_the_caller() -> None:
+    client = _BrokenUpdateClient()
+    telemetry = Telemetry(TelemetryConfig(enabled=True), client=client)
+
+    with telemetry.turn(session_id="s-3", question="hello") as turn:
+        with telemetry.observe(name="evaluation-turn", kind="evaluator") as eval_obs:
+            eval_obs.update(output={"passed": True})
+        turn.update(output={"ok": True})
+
+    assert client.exits == [None, None]
+
+
+def test_telemetry_propagates_application_errors_unchanged() -> None:
+    client = _BrokenUpdateClient()
+    telemetry = Telemetry(TelemetryConfig(enabled=True), client=client)
+
+    with (
+        pytest.raises(ValueError, match="application failure"),
+        telemetry.observe(name="database-execution", kind="tool"),
+    ):
+        raise ValueError("application failure")
+
+    assert client.exits == [ValueError]

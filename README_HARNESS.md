@@ -23,7 +23,6 @@ This repository includes a lightweight development harness for building the SQL 
 - `scripts/review_diff.py` — changed-line checks for unsafe SQL, write statements, secret exposure, direct Langfuse imports, and missing tests.
 - `.githooks/pre-commit` — fast staged-file checks for formatting, lint, secrets, and generated artifacts, run against the staged index content rather than working-tree files.
 - `.githooks/pre-push` — offline (`UV_OFFLINE=1`) `make check-fast` gate; it does not require PostgreSQL or Ollama. It checks the current checkout and warns when that differs from the commits being pushed.
-- `AGENTS.md` — safe worktree and parallel-agent guidance; automation is intentionally deferred.
 - `make evaluate-fast` — deterministic PR evaluation suite with a JUnit XML artifact.
 - `make evaluate` — service-backed evaluation with a redacted JSON report; the manual workflow can optionally send scores to Langfuse.
 - `.harness/workboard.json` — current lifecycle and next-task metadata.
@@ -89,6 +88,15 @@ session
 The runtime agent is implemented; evaluation traces and scores are emitted best-effort when Langfuse credentials are configured.
 
 Langfuse outages are isolated from application behavior: the no-op fallback and telemetry resilience tests remain part of the deterministic lane, while live traces are optional.
+
+## Parallel worktrees and agents
+
+- Assign one vertical slice to each branch or worktree. Keep the slice independently testable and reviewable.
+- Prefer disjoint file ownership. If two slices need the same file, coordinate the ownership before editing it.
+- Do not share mutable generated files, caches, local databases, evaluation artifacts, or `.env` files between worktrees.
+- An integration agent or maintainer reviews the individual changes, resolves conflicts, and combines them; implementation agents do not merge parallel work by assumption.
+- Every worktree must run the same CI-equivalent checks before integration: `make ci`, plus `make evaluate-fast` when evaluation behavior or harness files change.
+- Do not add parallel-agent automation until the CI and review gates are stable and the ownership protocol has been exercised manually.
 
 ## Checks
 
