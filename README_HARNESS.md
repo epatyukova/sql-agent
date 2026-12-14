@@ -19,15 +19,14 @@ This repository includes a lightweight development harness for building the SQL 
 - `.cursor/commands/` — reusable `/test`, `/tdd`, `/evaluate`, and `/checkpoint` workflows.
 - `.cursor/commands/review.md` and `.cursor/commands/pr.md` — independent review and PR-summary workflows that do not mutate or publish changes.
 - `.github/workflows/codeql.yml` — CodeQL analysis for Python on pull requests, pushes to `main`, and a weekly schedule.
-- `.github/workflows/pr-review.yml` — non-mutating PR gate combining project checks, security checks, and the deterministic risk scanner in `scripts/review_diff.py`.
+- `.github/workflows/pr-review.yml` — required, non-mutating PR gate that runs the deterministic risk scanner in `scripts/review_diff.py`, loaded from the base branch so a PR cannot change the rules applied to itself. Tests and audits stay in `ci.yml` and `security.yml`.
 - `scripts/review_diff.py` — changed-line checks for unsafe SQL, write statements, secret exposure, direct Langfuse imports, and missing tests.
-- `.githooks/pre-commit` — fast staged-file checks for formatting, lint, secrets, and generated artifacts.
-- `.githooks/pre-push` — offline `make check-fast` gate; it does not require PostgreSQL or Ollama.
-- `AGENTS.md` — safe worktree and parallel-agent guidance; automation is intentionally deferred.
+- `.githooks/pre-commit` — fast staged-file checks for formatting, lint, secrets, and generated artifacts, run against the staged index content rather than working-tree files.
+- `.githooks/pre-push` — offline (`UV_OFFLINE=1`) `make check-fast` gate; it does not require PostgreSQL or Ollama. It checks the current checkout and warns when that differs from the commits being pushed.
 - `make evaluate-fast` — deterministic PR evaluation suite with a JUnit XML artifact.
 - `make evaluate` — service-backed evaluation with a redacted JSON report; the manual workflow can optionally send scores to Langfuse.
 - `scripts/harness_telemetry.py`, `scripts/harness_run.py`, and `scripts/harness_metrics.py` — coding-harness observability kept outside `src/sql_agent/`, writing per-`run_id` redacted JSON artifacts to `HARNESS_ARTIFACT_DIR` (`artifacts/harness`).
-- `.github/workflows/harness-metrics.yml` — scheduled/manual workflow for historical harness and GitHub PR/CI timing metrics (not a required PR status check). It downloads harness artifacts from recent `ci.yml` and `pr-review.yml` runs as history, and receives `HARNESS_LANGFUSE_*` secrets only on manual dispatch.
+- `.github/workflows/harness-metrics.yml` — scheduled/manual workflow for historical harness and GitHub PR/CI timing metrics (not a required PR status check). It downloads harness artifacts from recent `ci.yml` runs as history, and receives `HARNESS_LANGFUSE_*` secrets only on manual dispatch.
 - `evals/harness_cases.json` and `tests/test_harness_telemetry.py` — deterministic harness telemetry, redaction, and incident-regression evaluations.
 - `.harness/workboard.json` — current lifecycle and next-task metadata.
 - `.harness/checkpoints/` — conventions for resumable handoffs.
@@ -98,10 +97,19 @@ Langfuse outages are isolated from application behavior: the no-op fallback and 
 Coding-harness telemetry lives in `scripts/harness_telemetry.py` and `scripts/harness_run.py` (strictly outside `src/sql_agent/`). Instrumented targets (`make ci`, `make evaluate-fast`, `make evaluate`, `make review-diff`, and local-only git hooks) emit one redacted `schema_version: 1` JSON artifact per run under `HARNESS_ARTIFACT_DIR` (`artifacts/harness/<run_id>.json`).
 
 - Set `HARNESS_TELEMETRY=0` to disable harness wrapping and artifact emission locally.
-- Ordinary PR CI (`ci.yml` and `pr-review.yml`) uploads redacted artifacts with zero Langfuse credentials.
+- Ordinary PR CI (`ci.yml`) uploads redacted artifacts with zero Langfuse credentials; `pr-review.yml` stays a lean trusted-reviewer gate and does not emit harness artifacts.
 - Optional Langfuse reporting uses dedicated `HARNESS_LANGFUSE_PUBLIC_KEY`, `HARNESS_LANGFUSE_SECRET_KEY`, and `HARNESS_LANGFUSE_BASE_URL` env vars under the `coding-harness-run` trace namespace so harness traces remain isolated from runtime SQL-agent traces.
 - `scripts/harness_metrics.py` reports baselines without enforcing thresholds by default; opt-in threshold enforcement activates only with `--check-thresholds --thresholds <file>` once sufficient history (`min_runs`) exists.
 - **External manual configuration (not repository code):** In the dedicated harness Langfuse project, configure dashboard views filtering on trace name `coding-harness-run` for stage duration (`harness_duration_ms`), evaluation pass rate (`harness_pass_rate`), retries (`metadata.attempt`), review findings (`harness_review_errors`), and optional estimated cost (`metadata.estimated_cost_usd`).
+
+## Parallel worktrees and agents
+
+- Assign one vertical slice to each branch or worktree. Keep the slice independently testable and reviewable.
+- Prefer disjoint file ownership. If two slices need the same file, coordinate the ownership before editing it.
+- Do not share mutable generated files, caches, local databases, evaluation artifacts, or `.env` files between worktrees.
+- An integration agent or maintainer reviews the individual changes, resolves conflicts, and combines them; implementation agents do not merge parallel work by assumption.
+- Every worktree must run the same CI-equivalent checks before integration: `make ci`, plus `make evaluate-fast` when evaluation behavior or harness files change.
+- Do not add parallel-agent automation until the CI and review gates are stable and the ownership protocol has been exercised manually.
 
 ## Checks
 

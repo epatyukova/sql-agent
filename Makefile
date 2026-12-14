@@ -3,6 +3,7 @@
 EVAL_ARTIFACT_DIR ?= artifacts
 HARNESS_ARTIFACT_DIR ?= artifacts/harness
 PYTEST_EXTRA_ARGS ?=
+EVAL_ARGS ?=
 
 bootstrap:
 	uv sync --locked --all-groups
@@ -75,7 +76,7 @@ run:
 evaluate:
 	mkdir -p "$(EVAL_ARTIFACT_DIR)" "$(HARNESS_ARTIFACT_DIR)"
 	rm -f "$${EVAL_REPORT:-$(EVAL_ARTIFACT_DIR)/evaluation-live.json}"
-	uv run --locked --no-sync python scripts/harness_run.py --stage evaluate --command "make evaluate" --eval-report "$${EVAL_REPORT:-$(EVAL_ARTIFACT_DIR)/evaluation-live.json}" -- uv run --locked --no-sync python -m sql_agent.evaluation --report "$${EVAL_REPORT:-$(EVAL_ARTIFACT_DIR)/evaluation-live.json}"
+	uv run --locked --no-sync python scripts/harness_run.py --stage evaluate --command "make evaluate" --eval-report "$${EVAL_REPORT:-$(EVAL_ARTIFACT_DIR)/evaluation-live.json}" -- uv run --locked --no-sync python -m sql_agent.evaluation --report "$${EVAL_REPORT:-$(EVAL_ARTIFACT_DIR)/evaluation-live.json}" $(EVAL_ARGS)
 
 db-up:
 	docker compose up -d --wait

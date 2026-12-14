@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import re
-import subprocess
 import sys
 from pathlib import Path
 
@@ -73,37 +72,26 @@ def scan_repository(root: Path) -> list[str]:
 
 
 def scan_staged(root: Path) -> list[str]:
-    result = subprocess.run(
-        ["git", "diff", "--cached", "--name-only", "--diff-filter=ACMR", "-z"],
-        cwd=root,
-        check=True,
-        capture_output=True,
-    )
+    """Scan the staged index blobs, not working-tree files, for credentials."""
+    # Imported lazily so other scripts can import SECRET_PATTERNS without check_staged.
+    from check_staged import SUBMODULE_MODE, read_staged_blob, staged_entries
+
     findings: list[str] = []
-    for raw_path in result.stdout.decode().split("\0"):
-        if not raw_path:
-            continue
-        path = Path(raw_path)
-        if path.name in IGNORED_FILES:
+    for entry in staged_entries(root):
+        path = Path(entry.path)
+        if entry.mode == SUBMODULE_MODE or path.name in IGNORED_FILES:
             continue
         if path.suffix.lower() not in TEXT_EXTENSIONS and not path.name.startswith(".env"):
             continue
-        blob = subprocess.run(
-            ["git", "show", f":{raw_path}"],
-            cwd=root,
-            check=False,
-            capture_output=True,
-        )
-        if blob.returncode != 0:
+        blob = read_staged_blob(entry, root)
+        if blob is None:
+            findings.append(f"{entry.path}: staged content could not be read")
             continue
-        try:
-            content = blob.stdout.decode("utf-8")
-        except UnicodeDecodeError:
-            continue
+        content = blob.decode("utf-8", errors="replace")
         for line_no, line in enumerate(content.splitlines(), start=1):
             for label, pattern in SECRET_PATTERNS:
                 if pattern.search(line):
-                    findings.append(f"{raw_path}:{line_no}: potential {label}")
+                    findings.append(f"{entry.path}:{line_no}: potential {label}")
     return findings
 
 

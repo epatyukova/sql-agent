@@ -7,10 +7,13 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
+from rich.console import Console
+
 from sql_agent.evaluation import (
     EvalCase,
     EvalTurnReport,
     EvalTurnSpec,
+    _print_report,
     compare_query_results,
     evaluation_report,
     load_eval_cases,
@@ -347,3 +350,27 @@ def test_run_evaluation_telemetry_omits_row_level_notes() -> None:
     assert "notes" not in update_output
     assert "ActualSecretRow" not in json.dumps(fake_client.observations)
     assert all(score.get("comment") is None for score in fake_client.scores)
+
+
+def test_print_report_can_redact_notes_for_shared_ci_logs() -> None:
+    reports = [
+        EvalTurnReport(
+            case_id="case-1",
+            turn_index=1,
+            question="Top customers?",
+            expected_outcome=TurnOutcome.SUCCESS_WITH_ROWS,
+            actual_outcome=TurnOutcome.SUCCESS_WITH_ROWS,
+            scores={"outcome_match": 0.0},
+            passed=False,
+            notes="row mismatch: MARY SMITH",
+        )
+    ]
+    shown = Console(record=True, width=200)
+    _print_report(reports, shown)
+    hidden = Console(record=True, width=200)
+    _print_report(reports, hidden, redact_notes=True)
+
+    hidden_text = hidden.export_text()
+    assert "MARY SMITH" in shown.export_text()
+    assert "MARY SMITH" not in hidden_text
+    assert "(redacted)" in hidden_text
