@@ -21,8 +21,8 @@ This repository includes a lightweight development harness for building the SQL 
 - `.github/workflows/codeql.yml` — CodeQL analysis for Python on pull requests, pushes to `main`, and a weekly schedule.
 - `.github/workflows/pr-review.yml` — required, non-mutating PR gate that runs the deterministic risk scanner in `scripts/review_diff.py`, loaded from the base branch so a PR cannot change the rules applied to itself. Tests and audits stay in `ci.yml` and `security.yml`.
 - `scripts/review_diff.py` — changed-line checks for unsafe SQL, write statements, secret exposure, direct Langfuse imports, and missing tests.
-- `.githooks/pre-commit` — fast staged-file checks for formatting, lint, secrets, and generated artifacts.
-- `.githooks/pre-push` — offline `make check-fast` gate; it does not require PostgreSQL or Ollama.
+- `.githooks/pre-commit` — fast staged-file checks for formatting, lint, secrets, and generated artifacts, run against the staged index content rather than working-tree files.
+- `.githooks/pre-push` — offline (`UV_OFFLINE=1`) `make check-fast` gate; it does not require PostgreSQL or Ollama. It checks the current checkout and warns when that differs from the commits being pushed.
 - `.harness/workboard.json` — current lifecycle and next-task metadata.
 - `.harness/checkpoints/` — conventions for resumable handoffs.
 - `evals/cases.json` — behavioral evaluation cases for questions, follow-ups, and no-fabrication behavior.
