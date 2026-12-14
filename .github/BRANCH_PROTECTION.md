@@ -4,6 +4,7 @@ The following protection must be configured on `main` in GitHub repository setti
 - required CI status checks:
   - `Fast checks` (`.github/workflows/ci.yml`)
   - `Dependency and secret checks` (`.github/workflows/security.yml`)
+  - `SQL-agent risk review` (`.github/workflows/pr-review.yml`)
 - stale approvals dismissed after new commits
 - conversations resolved before merge
 - force pushes disabled
