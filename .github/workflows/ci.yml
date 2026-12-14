@@ -17,10 +17,15 @@ jobs:
     name: Fast checks
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    env:
+      # The change under test, so harness telemetry can report its size on a clean checkout.
+      HARNESS_DIFF_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+      HARNESS_DIFF_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
         with:
+          fetch-depth: 0
           persist-credentials: false
 
       - name: Set up Python

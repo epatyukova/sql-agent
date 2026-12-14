@@ -311,6 +311,7 @@ def test_pre_commit_lints_staged_content_not_the_working_tree(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     pre_commit = _load_script("pre_commit")
+    monkeypatch.setenv("HARNESS_TELEMETRY", "0")
     monkeypatch.setattr(pre_commit, "RUFF", [sys.executable, "-m", "ruff"])
     real_run = pre_commit.run
 

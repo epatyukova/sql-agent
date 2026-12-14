@@ -23,12 +23,32 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from harness_telemetry import DEFAULT_ARTIFACT_DIR, calculate_pass_rate
+from harness_telemetry import (
+    ALLOWED_COMMANDS,
+    ALLOWED_STAGES,
+    ALLOWED_STATUSES,
+    DEFAULT_ARTIFACT_DIR,
+    SCHEMA_VERSION,
+    calculate_pass_rate,
+)
 
 DEFAULT_HARNESS_CASES_PATH = Path(__file__).resolve().parent.parent / "evals" / "harness_cases.json"
 CI_WORKFLOW_FILE = "ci.yml"
 CI_WORKFLOW_PATH = f".github/workflows/{CI_WORKFLOW_FILE}"
 REDACTED_VALUE = "[REDACTED]"
+COUNT_FIELDS = (
+    "files_changed",
+    "diff_insertions",
+    "diff_deletions",
+    "tests_total",
+    "tests_passed",
+    "tests_failed",
+    "review_errors",
+    "review_warnings",
+    "input_tokens",
+    "output_tokens",
+    "attempt",
+)
 
 
 @dataclass(frozen=True)
@@ -58,18 +78,47 @@ def _percentile(values: Sequence[int | float], pct: float) -> float | None:
     return round(float(ordered[index]), 2)
 
 
+def _is_count(value: Any) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool) and value >= 0
+
+
+def is_valid_harness_event(data: Any) -> bool:
+    """Accept only artifacts shaped like ``harness_run`` output; others would skew baselines."""
+    if not isinstance(data, dict) or data.get("schema_version") != SCHEMA_VERSION:
+        return False
+    if not isinstance(data.get("run_id"), str) or not data["run_id"]:
+        return False
+    if (
+        data.get("stage") not in ALLOWED_STAGES
+        or data.get("status") not in ALLOWED_STATUSES
+        or data.get("command") not in ALLOWED_COMMANDS
+    ):
+        return False
+    if not _is_count(data.get("duration_ms")) or not isinstance(data.get("exit_code"), int):
+        return False
+    if _parse_iso_timestamp(data.get("started_at")) is None:
+        return False
+    for field in COUNT_FIELDS:
+        if data.get(field) is not None and not _is_count(data[field]):
+            return False
+    total, passed = data.get("tests_total"), data.get("tests_passed")
+    if isinstance(total, int) and isinstance(passed, int):
+        return passed <= total
+    return True
+
+
 def load_harness_events(artifact_dir: Path) -> list[dict[str, Any]]:
     if not artifact_dir.is_dir():
         return []
-    events: list[dict[str, Any]] = []
+    events: dict[str, dict[str, Any]] = {}
     for path in sorted(artifact_dir.glob("harness-*.json")):
         try:
             data = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError):
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError):
             continue
-        if isinstance(data, dict) and data.get("schema_version") == 1:
-            events.append(data)
-    return events
+        if is_valid_harness_event(data):
+            events.setdefault(data["run_id"], data)
+    return list(events.values())
 
 
 def summarize_harness_events(events: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
@@ -79,9 +128,7 @@ def summarize_harness_events(events: Sequence[Mapping[str, Any]]) -> dict[str, A
     blocked_runs = sum(1 for e in events if e.get("status") == "blocked")
 
     durations_by_stage: dict[str, list[int]] = defaultdict(list)
-    tests_total = 0
-    tests_passed = 0
-    has_test_counts = False
+    eval_counts_by_command: dict[str, list[int]] = defaultdict(lambda: [0, 0])
     review_errors_total = 0
     review_warnings_total = 0
     secret_redaction_failures = 0
@@ -98,12 +145,18 @@ def summarize_harness_events(events: Sequence[Mapping[str, Any]]) -> dict[str, A
         if isinstance(duration, int):
             durations_by_stage[stage].append(duration)
 
+        # Only dedicated evaluation runs count; `make ci` also runs the whole unit suite.
         t_total = event.get("tests_total")
         t_passed = event.get("tests_passed")
-        if isinstance(t_total, int) and isinstance(t_passed, int) and t_total > 0:
-            tests_total += t_total
-            tests_passed += t_passed
-            has_test_counts = True
+        if (
+            stage == "evaluate"
+            and isinstance(t_total, int)
+            and isinstance(t_passed, int)
+            and t_total > 0
+        ):
+            counts = eval_counts_by_command[str(event.get("command"))]
+            counts[0] += t_passed
+            counts[1] += t_total
 
         r_errors = event.get("review_errors")
         if isinstance(r_errors, int):
@@ -133,7 +186,9 @@ def summarize_harness_events(events: Sequence[Mapping[str, Any]]) -> dict[str, A
     if ci_by_commit:
         first_passes = 0
         for group in ci_by_commit.values():
-            ordered = sorted(group, key=lambda e: str(e.get("started_at") or ""))
+            ordered = sorted(
+                group, key=lambda e: (int(e.get("attempt") or 1), str(e.get("started_at") or ""))
+            )
             if ordered[0].get("status") == "passed":
                 first_passes += 1
         first_pass_ci_success_rate = round(first_passes / len(ci_by_commit), 4)
@@ -148,15 +203,21 @@ def summarize_harness_events(events: Sequence[Mapping[str, Any]]) -> dict[str, A
         for stage, vals in sorted(durations_by_stage.items())
     }
 
+    eval_passed = sum(counts[0] for counts in eval_counts_by_command.values())
+    eval_total = sum(counts[1] for counts in eval_counts_by_command.values())
     return {
         "total_runs": total_runs,
         "passed_runs": passed_runs,
         "failed_runs": failed_runs,
         "blocked_runs": blocked_runs,
         "first_pass_ci_success_rate": first_pass_ci_success_rate,
-        "evaluation_pass_rate": (
-            calculate_pass_rate(tests_passed, tests_total) if has_test_counts else None
-        ),
+        "evaluation_pass_rate": calculate_pass_rate(eval_passed, eval_total)
+        if eval_total
+        else None,
+        "evaluation_pass_rate_by_command": {
+            command: calculate_pass_rate(passed, total)
+            for command, (passed, total) in sorted(eval_counts_by_command.items())
+        },
         "duration_ms_by_stage": duration_summary,
         "review_errors_total": review_errors_total,
         "review_warnings_total": review_warnings_total,
@@ -164,6 +225,20 @@ def summarize_harness_events(events: Sequence[Mapping[str, Any]]) -> dict[str, A
         "total_input_tokens": input_tokens_total if has_tokens else None,
         "total_output_tokens": output_tokens_total if has_tokens else None,
         "total_estimated_cost_usd": round(cost_total, 6) if has_cost else None,
+    }
+
+
+def _run_attempt(run: Mapping[str, Any]) -> int:
+    attempt = run.get("run_attempt")
+    return attempt if isinstance(attempt, int) and attempt > 0 else 1
+
+
+def _run_pr_numbers(run: Mapping[str, Any]) -> set[int]:
+    linked = run.get("pull_requests")
+    if not isinstance(linked, list):
+        return set()
+    return {
+        pr["number"] for pr in linked if isinstance(pr, dict) and isinstance(pr.get("number"), int)
     }
 
 
@@ -177,21 +252,25 @@ def summarize_github_workflow_metrics(
 
     When ``workflow_path`` is set, only runs of that workflow count, so unrelated
     workflows on the same commit do not decide whether CI passed first time.
+    A run record reports its latest attempt, so a run that needed a rerun
+    (``run_attempt > 1``) never counts as a first-pass success.
     """
+    completed: list[Mapping[str, Any]] = []
     runs_by_sha: dict[str, list[Mapping[str, Any]]] = defaultdict(list)
     for run in workflow_runs:
         if workflow_path is not None and run.get("path") != workflow_path:
             continue
         sha = run.get("head_sha")
         if isinstance(sha, str) and sha and run.get("status") == "completed":
+            completed.append(run)
             runs_by_sha[sha].append(run)
 
     first_pass_rate: float | None = None
     if runs_by_sha:
         first_green = 0
         for runs in runs_by_sha.values():
-            ordered = sorted(runs, key=lambda r: str(r.get("created_at") or ""))
-            if ordered[0].get("conclusion") == "success":
+            first = min(runs, key=lambda r: str(r.get("created_at") or ""))
+            if first.get("conclusion") == "success" and _run_attempt(first) == 1:
                 first_green += 1
         first_pass_rate = round(first_green / len(runs_by_sha), 4)
 
@@ -212,18 +291,28 @@ def summarize_github_workflow_metrics(
         if first_review is not None and first_review >= created:
             time_to_review_min.append((first_review - created).total_seconds() / 60.0)
 
+        # Match on the PR number so runs for earlier head commits still count. Fork PRs
+        # carry no PR link, so fall back to the current head SHA, but only for PR events.
+        number = pr.get("number")
         head_sha = pr.get("head_sha")
-        if isinstance(head_sha, str) and head_sha in runs_by_sha:
-            green_times = [
-                ts
-                for run in runs_by_sha[head_sha]
-                if run.get("conclusion") == "success"
-                and (ts := _parse_iso_timestamp(run.get("updated_at"))) is not None
-                and ts >= created
-            ]
-            if green_times:
-                earliest = min(green_times)
-                time_to_green_min.append((earliest - created).total_seconds() / 60.0)
+        pr_runs = [
+            run
+            for run in completed
+            if run.get("event") == "pull_request"
+            and (
+                (isinstance(number, int) and number in _run_pr_numbers(run))
+                or (not _run_pr_numbers(run) and head_sha and run.get("head_sha") == head_sha)
+            )
+        ]
+        green_times = [
+            ts
+            for run in pr_runs
+            if run.get("conclusion") == "success"
+            and (ts := _parse_iso_timestamp(run.get("updated_at"))) is not None
+            and ts >= created
+        ]
+        if green_times:
+            time_to_green_min.append((min(green_times) - created).total_seconds() / 60.0)
 
     return {
         "commits_evaluated": len(runs_by_sha),
@@ -341,7 +430,11 @@ def evaluate_thresholds(
     summary: Mapping[str, Any],
     policy: ThresholdPolicy,
 ) -> dict[str, Any]:
-    """Evaluate thresholds only once at least ``policy.min_runs`` runs exist."""
+    """Evaluate thresholds only once at least ``policy.min_runs`` runs exist.
+
+    A configured threshold whose metric has no data is listed as unevaluated rather
+    than silently passing.
+    """
     total_runs = int(summary.get("total_runs", 0))
     if total_runs < policy.min_runs:
         return {
@@ -351,8 +444,11 @@ def evaluate_thresholds(
         }
 
     violations: list[str] = []
+    unevaluated: list[str] = []
 
     eval_rate = summary.get("evaluation_pass_rate")
+    if policy.min_evaluation_pass_rate is not None and not isinstance(eval_rate, (int, float)):
+        unevaluated.append("evaluation_pass_rate")
     if (
         policy.min_evaluation_pass_rate is not None
         and isinstance(eval_rate, (int, float))
@@ -363,6 +459,8 @@ def evaluate_thresholds(
         )
 
     ci_rate = summary.get("first_pass_ci_success_rate")
+    if policy.min_first_pass_ci_success_rate is not None and not isinstance(ci_rate, (int, float)):
+        unevaluated.append("first_pass_ci_success_rate")
     if (
         policy.min_first_pass_ci_success_rate is not None
         and isinstance(ci_rate, (int, float))
@@ -375,13 +473,13 @@ def evaluate_thresholds(
 
     if policy.max_p95_duration_ms:
         durations = summary.get("duration_ms_by_stage", {})
-        if isinstance(durations, Mapping):
-            for stage, limit_ms in policy.max_p95_duration_ms.items():
-                stage_stats = durations.get(stage)
-                if isinstance(stage_stats, Mapping):
-                    p95 = stage_stats.get("p95_ms")
-                    if isinstance(p95, (int, float)) and p95 > limit_ms:
-                        violations.append(f"stage {stage} p95_ms {p95} > {limit_ms}")
+        for stage, limit_ms in policy.max_p95_duration_ms.items():
+            stage_stats = durations.get(stage) if isinstance(durations, Mapping) else None
+            p95 = stage_stats.get("p95_ms") if isinstance(stage_stats, Mapping) else None
+            if not isinstance(p95, (int, float)):
+                unevaluated.append(f"stage {stage} p95_ms")
+            elif p95 > limit_ms:
+                violations.append(f"stage {stage} p95_ms {p95} > {limit_ms}")
 
     review_errors = summary.get("review_errors_total")
     if (
@@ -404,9 +502,28 @@ def evaluate_thresholds(
 
     return {
         "enforced": True,
-        "reason": "baseline_ready",
+        "reason": "missing_metric_data" if unevaluated else "baseline_ready",
         "violations": violations,
+        "unevaluated": unevaluated,
     }
+
+
+def load_history_manifest(path: Path | None) -> dict[str, Any] | None:
+    """Load the per-source download record written by the metrics workflow."""
+    if path is None:
+        return None
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        return {"complete": False, "sources": {}, "error": "history manifest unreadable"}
+    sources = data.get("sources") if isinstance(data, dict) else None
+    if not isinstance(sources, dict):
+        return {"complete": False, "sources": {}, "error": "history manifest malformed"}
+    complete = all(
+        isinstance(source, dict) and source.get("list_ok") is True and not source.get("failed")
+        for source in sources.values()
+    )
+    return {"complete": complete and bool(sources), "sources": sources}
 
 
 def summarize_incident_feedback(cases_path: Path = DEFAULT_HARNESS_CASES_PATH) -> dict[str, Any]:
@@ -460,7 +577,17 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--github-repo", default=os.getenv("GITHUB_REPOSITORY", ""))
     parser.add_argument("--thresholds", type=Path, default=None)
     parser.add_argument("--check-thresholds", action="store_true")
+    parser.add_argument(
+        "--history-manifest",
+        type=Path,
+        default=None,
+        help="JSON record of which historical artifact sources were downloaded.",
+    )
     args = parser.parse_args(argv)
+    if args.check_thresholds and args.thresholds is None:
+        parser.error("--check-thresholds requires --thresholds <policy file>")
+    if args.thresholds is not None and not args.thresholds.is_file():
+        parser.error(f"threshold policy not found: {args.thresholds}")
 
     events = load_harness_events(args.artifacts_dir)
     harness_summary = summarize_harness_events(events)
@@ -472,13 +599,14 @@ def main(argv: Sequence[str] | None = None) -> int:
         "reason": "reporting_only",
         "violations": [],
     }
-    if args.thresholds is not None and args.thresholds.is_file():
+    if args.thresholds is not None:
         policy = load_threshold_policy(args.thresholds)
         threshold_result = evaluate_thresholds(harness_summary, policy)
 
     report = {
         "schema_version": 1,
         "harness_runs": harness_summary,
+        "history_sources": load_history_manifest(args.history_manifest),
         "github_metrics": github_summary,
         "incident_feedback": feedback_summary,
         "thresholds": threshold_result,
@@ -492,10 +620,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     else:
         print(rendered, end="")
 
-    if args.check_thresholds and threshold_result["enforced"] and threshold_result["violations"]:
+    if args.check_thresholds and threshold_result["enforced"]:
         for violation in threshold_result["violations"]:
             print(f"THRESHOLD VIOLATION: {violation}", file=sys.stderr)
-        return 1
+        for metric in threshold_result.get("unevaluated", []):
+            print(f"THRESHOLD UNEVALUATED: no data for {metric}", file=sys.stderr)
+        if threshold_result["violations"] or threshold_result.get("unevaluated"):
+            return 1
     return 0
 
 

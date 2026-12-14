@@ -26,6 +26,7 @@ from check_secrets import SECRET_PATTERNS
 SCHEMA_VERSION = 1
 TRACE_NAMESPACE = "coding-harness-run"
 DEFAULT_ARTIFACT_DIR = Path("artifacts/harness")
+DEFAULT_LANGFUSE_BASE_URL = "https://cloud.langfuse.com"
 
 ALLOWED_ENVIRONMENTS: frozenset[str] = frozenset({"local", "ci"})
 ALLOWED_STAGES: frozenset[str] = frozenset({"ci", "evaluate", "review", "test", "hook"})
@@ -291,6 +292,7 @@ def detect_environment() -> str:
 
 
 def _git_output(args: list[str], root: Path) -> str | None:
+    """Return stripped stdout ("" for empty output), or None when git fails."""
     try:
         result = subprocess.run(
             ["git", *args],
@@ -303,16 +305,17 @@ def _git_output(args: list[str], root: Path) -> str | None:
         return None
     if result.returncode != 0:
         return None
-    text = result.stdout.strip()
-    return text or None
+    return result.stdout.strip()
 
 
 def collect_repo_metadata(root: Path | None = None) -> dict[str, str | None]:
     repo_root = root or Path(__file__).resolve().parent.parent
     branch = os.getenv("GITHUB_HEAD_REF") or os.getenv("GITHUB_REF_NAME")
     if not branch:
-        branch = _git_output(["rev-parse", "--abbrev-ref", "HEAD"], repo_root)
-    commit = os.getenv("GITHUB_SHA") or _git_output(["rev-parse", "--short=12", "HEAD"], repo_root)
+        branch = _git_output(["rev-parse", "--abbrev-ref", "HEAD"], repo_root) or None
+    commit = os.getenv("GITHUB_SHA") or (
+        _git_output(["rev-parse", "--short=12", "HEAD"], repo_root) or None
+    )
     if commit and len(commit) > 12:
         commit = commit[:12]
 
@@ -390,8 +393,18 @@ def collect_diff_stats(
     base_ref: str | None = None,
     head_ref: str | None = None,
 ) -> tuple[int | None, int | None, int | None]:
-    """Read git diff --numstat into (files_changed, diff_insertions, diff_deletions)."""
+    """Read git diff --numstat into (files_changed, diff_insertions, diff_deletions).
+
+    Without explicit refs, ``HARNESS_DIFF_BASE``/``HARNESS_DIFF_HEAD`` describe the change
+    under test (CI checkouts are clean, so ``git diff HEAD`` would always be empty).
+    A clean diff yields zeros; ``None`` means the size could not be determined.
+    """
     repo_root = root or Path(__file__).resolve().parent.parent
+    base_ref = base_ref or os.getenv("HARNESS_DIFF_BASE") or None
+    head_ref = head_ref or os.getenv("HARNESS_DIFF_HEAD") or None
+    if base_ref and set(base_ref) == {"0"}:
+        # A push that creates a branch reports an all-zero "before" commit.
+        base_ref = None
     args = ["diff", "--numstat"]
     if base_ref and head_ref:
         args.append(f"{base_ref}...{head_ref}")
@@ -430,7 +443,7 @@ class HarnessTelemetryConfig:
             return cls(enabled=False)
         public_key = os.getenv("HARNESS_LANGFUSE_PUBLIC_KEY")
         secret_key = os.getenv("HARNESS_LANGFUSE_SECRET_KEY")
-        base_url = os.getenv("HARNESS_LANGFUSE_BASE_URL")
+        base_url = os.getenv("HARNESS_LANGFUSE_BASE_URL") or DEFAULT_LANGFUSE_BASE_URL
         return cls(
             enabled=bool(public_key and secret_key),
             public_key=public_key,
@@ -454,13 +467,13 @@ class HarnessTelemetry:
             try:
                 from langfuse import Langfuse
 
-                kwargs: dict[str, Any] = {
-                    "public_key": self.config.public_key,
-                    "secret_key": self.config.secret_key,
-                }
-                if self.config.base_url:
-                    kwargs["base_url"] = self.config.base_url
-                self._client = Langfuse(**kwargs)
+                # Always pass the host explicitly so the SDK never falls back to the
+                # runtime's LANGFUSE_BASE_URL/LANGFUSE_HOST and mixes the two projects.
+                self._client = Langfuse(
+                    public_key=self.config.public_key,
+                    secret_key=self.config.secret_key,
+                    base_url=self.config.base_url or DEFAULT_LANGFUSE_BASE_URL,
+                )
             except Exception:
                 self._client = None
 

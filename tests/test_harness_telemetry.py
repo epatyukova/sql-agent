@@ -2,6 +2,9 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
+import signal
+import subprocess
 import sys
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -521,17 +524,34 @@ def test_harness_metrics_summarizes_events_github_timings_and_thresholds(tmp_pat
             tests_failed=0,
             review_errors=1,
         ),
+        _sample_event(
+            ht,
+            run_id="harness-4",
+            stage="evaluate",
+            command="make evaluate-fast",
+            commit="ccc333",
+            started_at="2026-12-11T12:00:00Z",
+            duration_ms=500,
+            status="failed",
+            exit_code=1,
+            tests_total=10,
+            tests_passed=9,
+            tests_failed=1,
+            review_errors=None,
+        ),
     ]
     for ev in events:
         ht.write_harness_artifact(ev, artifact_dir=tmp_path)
 
     loaded = hm.load_harness_events(tmp_path)
     summary = hm.summarize_harness_events(loaded)
-    assert summary["total_runs"] == 3
+    assert summary["total_runs"] == 4
     assert summary["passed_runs"] == 2
-    assert summary["failed_runs"] == 1
+    assert summary["failed_runs"] == 2
     assert summary["first_pass_ci_success_rate"] == 0.5
-    assert summary["evaluation_pass_rate"] == round(28 / 30, 4)
+    # Only the dedicated evaluation suite counts, not the unit tests run by `make ci`.
+    assert summary["evaluation_pass_rate"] == 0.9
+    assert summary["evaluation_pass_rate_by_command"] == {"make evaluate-fast": 0.9}
     assert summary["review_errors_total"] == 1
     assert summary["duration_ms_by_stage"]["ci"]["count"] == 3
 
@@ -599,12 +619,15 @@ def test_harness_metrics_summarizes_events_github_timings_and_thresholds(tmp_pat
                 "created_at": "2026-12-11T10:00:00Z",
                 "first_review_at": "2026-12-11T10:30:00Z",
                 "merged_at": "2026-12-11T11:00:00Z",
+                "number": 1,
                 "head_sha": "sha1",
             }
         ],
         workflow_runs=[
             {
                 "head_sha": "sha1",
+                "event": "pull_request",
+                "pull_requests": [{"number": 1}],
                 "status": "completed",
                 "conclusion": "success",
                 "created_at": "2026-12-11T10:01:00Z",
@@ -675,3 +698,251 @@ def test_incident_feedback_tracks_time_to_regression() -> None:
     assert feedback["incident_regression_count"] >= 3
     assert feedback["median_time_to_regression_hours"] is not None
     assert feedback["median_time_to_regression_hours"] > 0.0
+
+
+def _clean_git_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Hooks export GIT_DIR and friends; inheriting them would target the real repository.
+    for name in list(os.environ):
+        if name.startswith("GIT_"):
+            monkeypatch.delenv(name)
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", os.devnull)
+    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
+
+
+def _git(repo: Path, *args: str) -> str:
+    return subprocess.run(
+        ["git", "-c", "user.email=t@example.com", "-c", "user.name=T", *args],
+        cwd=repo,
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.strip()
+
+
+def test_harness_run_maps_signal_termination_to_shell_status(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    hr = _load_script("harness_run")
+    monkeypatch.setenv("HARNESS_TELEMETRY", "0")
+    kill_self = "import os, signal; os.kill(os.getpid(), signal.SIGTERM)"
+    assert hr.main(
+        ["--stage", "ci", "--command", "make ci", "--", sys.executable, "-c", kill_self]
+    ) == (128 + signal.SIGTERM)
+
+
+def test_harness_run_still_runs_command_when_telemetry_cannot_import(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setitem(sys.modules, "harness_telemetry", None)
+    hr = _load_script("harness_run")
+    monkeypatch.delenv("HARNESS_TELEMETRY", raising=False)
+    assert hr.TELEMETRY_IMPORT_OK is False
+    exit_four = [sys.executable, "-c", "import sys; sys.exit(4)"]
+    assert hr.main(["--stage", "ci", "--command", "make ci", "--", *exit_four]) == 4
+
+
+def test_harness_run_runs_command_without_telemetry_on_bad_options_or_dry_run(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    hr = _load_script("harness_run")
+    monkeypatch.delenv("HARNESS_TELEMETRY", raising=False)
+    exit_five = [sys.executable, "-c", "import sys; sys.exit(5)"]
+    assert hr.main(["--stage", "bogus", "--command", "make ci", "--", *exit_five]) == 5
+    assert hr.main(["--stage", "ci", "--command", "make ci"]) == 2
+
+    options = ["--stage", "ci", "--command", "make ci", "--artifact-dir", str(tmp_path)]
+    monkeypatch.setenv("MAKEFLAGS", "n --no-print-directory")
+    assert hr.main([*options, "--", *exit_five]) == 5
+    assert list(tmp_path.glob("harness-*.json")) == []
+
+    monkeypatch.setenv("MAKEFLAGS", " --no-print-directory")
+    assert hr.main([*options, "--", *exit_five]) == 5
+    assert len(list(tmp_path.glob("harness-*.json"))) == 1
+
+
+def test_review_summary_write_failure_does_not_change_the_review(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    review_diff = _load_script("review_diff")
+    blocker = tmp_path / "not-a-dir"
+    blocker.write_text("", encoding="utf-8")
+    review_diff.write_summary_json(blocker / "summary.json", [])
+    assert "could not write review summary" in capsys.readouterr().err
+
+
+def test_collect_diff_stats_reports_clean_diffs_as_zero_and_uses_ci_range(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    ht = _load_script("harness_telemetry")
+    _clean_git_env(monkeypatch)
+    monkeypatch.delenv("HARNESS_DIFF_BASE", raising=False)
+    monkeypatch.delenv("HARNESS_DIFF_HEAD", raising=False)
+    _git(tmp_path, "init", "-q", "-b", "main")
+    (tmp_path / "a.txt").write_text("one\n", encoding="utf-8")
+    _git(tmp_path, "add", "a.txt")
+    _git(tmp_path, "commit", "-q", "--no-gpg-sign", "-m", "base")
+    base = _git(tmp_path, "rev-parse", "HEAD")
+    (tmp_path / "a.txt").write_text("one\ntwo\nthree\n", encoding="utf-8")
+    _git(tmp_path, "commit", "-q", "--no-gpg-sign", "-am", "change")
+    head = _git(tmp_path, "rev-parse", "HEAD")
+
+    assert ht.collect_diff_stats(tmp_path) == (0, 0, 0)
+    monkeypatch.setenv("HARNESS_DIFF_BASE", base)
+    monkeypatch.setenv("HARNESS_DIFF_HEAD", head)
+    assert ht.collect_diff_stats(tmp_path) == (1, 2, 0)
+    monkeypatch.setenv("HARNESS_DIFF_BASE", "0" * 40)
+    assert ht.collect_diff_stats(tmp_path) == (0, 0, 0)
+    assert ht.collect_diff_stats(tmp_path / "missing") == (None, None, None)
+
+
+def test_harness_langfuse_client_never_inherits_the_runtime_host(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    ht = _load_script("harness_telemetry")
+    created: list[dict[str, Any]] = []
+
+    class _FakeLangfuse:
+        def __init__(self, **kwargs: Any) -> None:
+            created.append(kwargs)
+
+    import langfuse
+
+    monkeypatch.setattr(langfuse, "Langfuse", _FakeLangfuse)
+    monkeypatch.setenv("LANGFUSE_HOST", "https://runtime.example.test")
+    monkeypatch.setenv("LANGFUSE_BASE_URL", "https://runtime.example.test")
+    ht.HarnessTelemetry(ht.HarnessTelemetryConfig(enabled=True, public_key="pk", secret_key="sk"))
+    assert created == [
+        {"public_key": "pk", "secret_key": "sk", "base_url": ht.DEFAULT_LANGFUSE_BASE_URL}
+    ]
+
+
+def test_load_harness_events_rejects_fabricated_or_malformed_artifacts(tmp_path: Path) -> None:
+    ht = _load_script("harness_telemetry")
+    hm = _load_script("harness_metrics")
+    ht.write_harness_artifact(_sample_event(ht, run_id="harness-good"), artifact_dir=tmp_path)
+    good = json.loads((tmp_path / "harness-good.json").read_text(encoding="utf-8"))
+    bad_variants: dict[str, dict[str, Any]] = {
+        "stage": {"stage": "deploy"},
+        "duration": {"duration_ms": -5},
+        "counts": {"tests_total": 1, "tests_passed": 1000},
+        "type": {"tests_total": "66"},
+        "bool": {"duration_ms": True},
+        "time": {"started_at": "yesterday"},
+    }
+    for name, override in bad_variants.items():
+        (tmp_path / f"harness-bad-{name}.json").write_text(
+            json.dumps({**good, "run_id": f"harness-bad-{name}", **override}), encoding="utf-8"
+        )
+    (tmp_path / "harness-duplicate.json").write_text(json.dumps(good), encoding="utf-8")
+
+    assert [event["run_id"] for event in hm.load_harness_events(tmp_path)] == ["harness-good"]
+
+
+def test_thresholds_without_metric_data_are_unevaluated_and_fail_the_gate(
+    tmp_path: Path,
+) -> None:
+    ht = _load_script("harness_telemetry")
+    hm = _load_script("harness_metrics")
+    for index in range(3):
+        ht.write_harness_artifact(
+            _sample_event(
+                ht,
+                run_id=f"harness-review-{index}",
+                stage="review",
+                command="make review-diff",
+                tests_total=None,
+                tests_passed=None,
+                tests_failed=None,
+            ),
+            artifact_dir=tmp_path,
+        )
+    summary = hm.summarize_harness_events(hm.load_harness_events(tmp_path))
+    policy = hm.ThresholdPolicy(
+        min_runs=3, min_evaluation_pass_rate=0.9, max_p95_duration_ms={"evaluate": 1000}
+    )
+    result = hm.evaluate_thresholds(summary, policy)
+    assert result["enforced"] is True
+    assert result["reason"] == "missing_metric_data"
+    assert result["unevaluated"] == ["evaluation_pass_rate", "stage evaluate p95_ms"]
+
+    thresholds = tmp_path / "thresholds.json"
+    thresholds.write_text(json.dumps({"min_runs": 3, "min_evaluation_pass_rate": 0.9}))
+    args = ["--artifacts-dir", str(tmp_path), "--output", str(tmp_path / "report.json")]
+    assert hm.main([*args, "--thresholds", str(thresholds), "--check-thresholds"]) == 1
+
+
+def test_threshold_gate_rejects_a_missing_policy(tmp_path: Path) -> None:
+    hm = _load_script("harness_metrics")
+    args = ["--artifacts-dir", str(tmp_path), "--output", str(tmp_path / "report.json")]
+    with pytest.raises(SystemExit) as no_policy:
+        hm.main([*args, "--check-thresholds"])
+    with pytest.raises(SystemExit) as typo:
+        hm.main([*args, "--check-thresholds", "--thresholds", str(tmp_path / "typo.json")])
+    assert no_policy.value.code == typo.value.code == 2
+
+
+def test_github_metrics_count_reruns_and_earlier_pr_commits_correctly() -> None:
+    hm = _load_script("harness_metrics")
+    pr = {"number": 7, "created_at": "2026-12-11T10:00:00Z", "head_sha": "new"}
+    runs = [
+        # Green only after a rerun: not a first-pass success.
+        {
+            "head_sha": "old",
+            "event": "pull_request",
+            "pull_requests": [{"number": 7}],
+            "status": "completed",
+            "conclusion": "success",
+            "run_attempt": 2,
+            "created_at": "2026-12-11T10:01:00Z",
+            "updated_at": "2026-12-11T10:20:00Z",
+        },
+        # A push run on the PR's current head was not triggered for the PR.
+        {
+            "head_sha": "new",
+            "event": "push",
+            "pull_requests": [],
+            "status": "completed",
+            "conclusion": "success",
+            "created_at": "2026-12-11T10:02:00Z",
+            "updated_at": "2026-12-11T10:05:00Z",
+        },
+    ]
+    summary = hm.summarize_github_workflow_metrics([pr], runs)
+    assert summary["first_pass_ci_success_rate"] == 0.5
+    assert summary["median_time_to_first_green_ci_minutes"] == 20.0
+
+
+def test_metrics_report_flags_incomplete_artifact_history(tmp_path: Path) -> None:
+    hm = _load_script("harness_metrics")
+    manifest = tmp_path / "sources.json"
+    manifest.write_text(
+        json.dumps(
+            {
+                "sources": {
+                    "ci.yml": {"list_ok": True, "failed": 0},
+                    "acceptance.yml": {"list_ok": False, "failed": 0},
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    report_path = tmp_path / "report.json"
+    assert (
+        hm.main(
+            [
+                "--artifacts-dir",
+                str(tmp_path),
+                "--history-manifest",
+                str(manifest),
+                "--output",
+                str(report_path),
+            ]
+        )
+        == 0
+    )
+    report = json.loads(report_path.read_text(encoding="utf-8"))
+    assert report["history_sources"]["complete"] is False
+    assert hm.load_history_manifest(tmp_path / "missing.json")["complete"] is False

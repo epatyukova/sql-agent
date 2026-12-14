@@ -5,12 +5,15 @@ Guarantees:
 - Never changes the wrapped command's exit code if artifact persistence or
   telemetry reporting fails.
 - Respects ``HARNESS_TELEMETRY=0`` to bypass telemetry cleanly.
+- Still runs the wrapped command if the telemetry module cannot be imported or
+  the wrapper's own options are invalid, and records nothing under ``make -n``.
 """
 
 from __future__ import annotations
 
 import argparse
 import os
+import signal
 import subprocess
 import sys
 import time
@@ -18,26 +21,49 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
-from harness_telemetry import (
-    ALLOWED_COMMANDS,
-    ALLOWED_STAGES,
-    CI_ARTIFACT_FIELDS,
-    LOCAL_ARTIFACT_FIELDS,
-    HarnessRunEvent,
-    HarnessTelemetry,
-    collect_diff_stats,
-    collect_repo_metadata,
-    generate_run_id,
-    parse_evaluation_live_json,
-    parse_junit_xml,
-    parse_review_summary_json,
-    utc_now_iso,
-    write_redacted_harness_artifact,
-)
+try:
+    from harness_telemetry import (
+        ALLOWED_COMMANDS,
+        ALLOWED_STAGES,
+        CI_ARTIFACT_FIELDS,
+        LOCAL_ARTIFACT_FIELDS,
+        HarnessRunEvent,
+        HarnessTelemetry,
+        collect_diff_stats,
+        collect_repo_metadata,
+        generate_run_id,
+        parse_evaluation_live_json,
+        parse_junit_xml,
+        parse_review_summary_json,
+        utc_now_iso,
+        write_redacted_harness_artifact,
+    )
+
+    TELEMETRY_IMPORT_OK = True
+except Exception:  # A broken telemetry module must never block the wrapped command.
+    TELEMETRY_IMPORT_OK = False
 
 
 def _execute_command(cmd: Sequence[str]) -> int:
-    return subprocess.run(list(cmd), check=False).returncode
+    """Run ``cmd`` and return a shell-style exit status (128 + N for signal N)."""
+    try:
+        returncode = subprocess.run(list(cmd), check=False).returncode
+    except KeyboardInterrupt:
+        return 128 + signal.SIGINT
+    except OSError as exc:
+        print(f"harness_run: cannot run {cmd[0]!r}: {exc}", file=sys.stderr)
+        return 127
+    return 128 - returncode if returncode < 0 else returncode
+
+
+def _make_dry_run() -> bool:
+    """True under ``make -n``, where GNU make still runs recipe lines that use $(MAKE)."""
+    flags = os.getenv("MAKEFLAGS", "").split()
+    return bool(flags) and not flags[0].startswith("-") and "=" not in flags[0] and "n" in flags[0]
+
+
+def _telemetry_disabled() -> bool:
+    return os.getenv("HARNESS_TELEMETRY", "1").strip() == "0"
 
 
 def run_instrumented(
@@ -59,7 +85,7 @@ def run_instrumented(
     repo_root: Path | None = None,
 ) -> int:
     """Execute ``cmd`` and emit a redacted harness event without altering exit code."""
-    if os.getenv("HARNESS_TELEMETRY", "1").strip() == "0":
+    if not TELEMETRY_IMPORT_OK or _telemetry_disabled() or _make_dry_run():
         return _execute_command(cmd)
 
     run_id = generate_run_id()
@@ -160,18 +186,24 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--attempt", type=int, default=None)
     parser.add_argument("--artifact-dir", type=Path, default=None)
     parser.add_argument("--no-langfuse", action="store_true")
-    parser.add_argument("cmd", nargs=argparse.REMAINDER)
     return parser
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    parser = _build_parser()
-    args: Any = parser.parse_args(argv)
-    cmd = list(args.cmd)
-    if cmd and cmd[0] == "--":
-        cmd = cmd[1:]
-    if not cmd:
-        parser.error("A wrapped command is required after `--`.")
+    raw = list(sys.argv[1:] if argv is None else argv)
+    if "--" not in raw or raw.index("--") == len(raw) - 1:
+        print("harness_run: a wrapped command is required after `--`.", file=sys.stderr)
+        return 2
+    split = raw.index("--")
+    options, cmd = raw[:split], raw[split + 1 :]
+
+    if not TELEMETRY_IMPORT_OK or _telemetry_disabled() or _make_dry_run():
+        return _execute_command(cmd)
+    try:
+        args: Any = _build_parser().parse_args(options)
+    except SystemExit:
+        print("harness_run: invalid wrapper options; running without telemetry.", file=sys.stderr)
+        return _execute_command(cmd)
 
     return run_instrumented(
         stage=args.stage,
