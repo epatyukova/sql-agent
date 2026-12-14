@@ -73,7 +73,8 @@ def changed_files(base: str, head: str) -> dict[str, str]:
         raise RuntimeError(f"git diff failed: {result.stderr.decode(errors='replace').strip()}")
     parts = result.stdout.split(b"\0")
     statuses: dict[str, str] = {}
-    for status, raw_path in zip(parts[0::2], parts[1::2], strict=False):
+    for index in range(0, len(parts) - 1, 2):
+        status, raw_path = parts[index], parts[index + 1]
         if status and raw_path:
             statuses[os.fsdecode(raw_path)] = status.decode("ascii", errors="replace")[:1]
     return statuses
