@@ -7,10 +7,14 @@ CodeQL and human review; it never edits files or attempts to merge a PR.
 from __future__ import annotations
 
 import argparse
+import os
 import re
 import subprocess
 import sys
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
+
+from check_secrets import SECRET_PATTERNS
 
 
 @dataclass(frozen=True)
@@ -22,81 +26,181 @@ class Finding:
 
 
 HIGH_RISK_SQL = re.compile(
-    r"\b(?:INSERT|UPDATE|DELETE|DROP|ALTER|CREATE|TRUNCATE|GRANT|REVOKE|CALL|DO)\b",
+    r"\b(?:"
+    r"INSERT\s+INTO"
+    r"|UPDATE\s+[A-Za-z_\"`][A-Za-z0-9_.\"`]*\s+SET"
+    r"|DELETE\s+FROM"
+    r"|DROP\s+(?:TABLE|SCHEMA|DATABASE|INDEX|VIEW|ROLE|USER|FUNCTION|PROCEDURE|TRIGGER)"
+    r"|ALTER\s+(?:TABLE|SCHEMA|DATABASE|INDEX|VIEW|ROLE|USER|SYSTEM)"
+    r"|CREATE\s+(?:OR\s+REPLACE\s+)?(?:TEMP(?:ORARY)?\s+)?(?:MATERIALIZED\s+)?"
+    r"(?:TABLE|SCHEMA|DATABASE|INDEX|VIEW|ROLE|USER|FUNCTION|PROCEDURE|TRIGGER|EXTENSION)"
+    r"|GRANT\s+(?:ALL|SELECT|INSERT|UPDATE|DELETE|USAGE|CREATE|EXECUTE|PRIVILEGES)"
+    r"|REVOKE\s+(?:ALL|SELECT|INSERT|UPDATE|DELETE|USAGE|CREATE|EXECUTE|PRIVILEGES)"
+    r"|FOR\s+(?:UPDATE|NO\s+KEY\s+UPDATE|SHARE|KEY\s+SHARE)"
+    r")\b"
+    # Upper-case only, so prose such as "call helper()" or "truncate output" stays clean.
+    r"|(?-i:\bCALL\s+[A-Za-z_][A-Za-z0-9_.]*\s*\()"
+    r"|(?-i:\bDO\s+(?:LANGUAGE\s+\w+\s+)?\$)"
+    r"|(?-i:\bTRUNCATE\s+(?:TABLE\s+)?(?:ONLY\s+)?[A-Za-z_\"])",
     re.IGNORECASE,
 )
 UNSAFE_SQL_INTERPOLATION = re.compile(
     r"\.(?:execute|executemany)\s*\(.*(?:f['\"]|\.format\s*\(|%\s*\()",
     re.IGNORECASE,
 )
-SECRET = re.compile(
-    r"(?:sk-lf-[0-9a-f-]{16,}|pk-lf-[0-9a-f-]{16,}|AKIA[0-9A-Z]{16}|"
-    r"sk-[A-Za-z0-9]{32,}|-----BEGIN [A-Z ]*PRIVATE KEY-----)",
-    re.IGNORECASE,
+F_STRING_PLACEHOLDER = re.compile(r"\{([^{}]*)\}")
+INT_CAST = re.compile(r"\s*int\([^()]*\)\s*")
+LANGFUSE_IMPORT = re.compile(
+    r"^\s*(?:from\s+langfuse(?:\.[A-Za-z0-9_]+)*\s+import\b|import\s+langfuse\b)"
 )
+ALLOWED_LANGFUSE_MODULES = {
+    "src/sql_agent/telemetry.py",
+}
+READ_ONLY_POLICY_MODULE = "src/sql_agent/validation.py"
+SQL_SOURCE_SUFFIXES = (".py", ".sql")
+# Ignore repository-controlled diff drivers and attributes so every change is scanned as text.
+_RAW_DIFF = ["-c", "core.quotePath=false", "diff", "--no-ext-diff", "--no-textconv", "--text"]
 
 
-def changed_lines(base: str, head: str) -> list[tuple[str, str]]:
-    result = subprocess.run(
-        ["git", "diff", "--unified=0", f"{base}...{head}"],
-        check=True,
-        capture_output=True,
-        text=True,
-    )
-    path = ""
+def _git(args: list[str]) -> subprocess.CompletedProcess[bytes]:
+    return subprocess.run(["git", *args], check=False, capture_output=True)
+
+
+def changed_files(base: str, head: str) -> dict[str, str]:
+    """Return every changed path mapped to its status letter (A, C, D, M, T)."""
+    result = _git([*_RAW_DIFF, "--name-status", "-z", "--no-renames", f"{base}...{head}"])
+    if result.returncode != 0:
+        raise RuntimeError(f"git diff failed: {result.stderr.decode(errors='replace').strip()}")
+    parts = result.stdout.split(b"\0")
+    statuses: dict[str, str] = {}
+    for status, raw_path in zip(parts[0::2], parts[1::2], strict=False):
+        if status and raw_path:
+            statuses[os.fsdecode(raw_path)] = status.decode("ascii", errors="replace")[:1]
+    return statuses
+
+
+def changed_lines(
+    base: str,
+    head: str,
+    statuses: Mapping[str, str],
+) -> tuple[list[tuple[str, str]], list[str]]:
+    """Return added lines per path, plus paths whose changes could not be scanned."""
     additions: list[tuple[str, str]] = []
-    for raw_line in result.stdout.splitlines():
-        if raw_line.startswith("+++ b/"):
-            path = raw_line.removeprefix("+++ b/")
-        elif raw_line.startswith("+") and not raw_line.startswith("+++"):
-            additions.append((path, raw_line[1:]))
-    return additions
+    unscannable: list[str] = []
+    for path, status in statuses.items():
+        if status == "D":
+            continue
+        result = _git(
+            [
+                *_RAW_DIFF,
+                "--unified=0",
+                "--no-renames",
+                f"{base}...{head}",
+                "--",
+                f":(literal){path}",
+            ]
+        )
+        if result.returncode != 0:
+            unscannable.append(path)
+            continue
+        in_hunk = False
+        for raw_line in result.stdout.decode("utf-8", errors="replace").splitlines():
+            if raw_line.startswith("@@"):
+                in_hunk = True
+            elif in_hunk and raw_line.startswith("+"):
+                additions.append((path, raw_line[1:]))
+    return additions, unscannable
 
 
-def review(additions: list[tuple[str, str]]) -> list[Finding]:
+def _is_comment(path: str, stripped: str) -> bool:
+    return stripped.startswith("--" if path.endswith(".sql") else "#")
+
+
+def _only_integer_placeholders(line: str) -> bool:
+    placeholders = F_STRING_PLACEHOLDER.findall(line)
+    return bool(placeholders) and all(INT_CAST.fullmatch(p) for p in placeholders)
+
+
+def _normalize_statuses(changed_paths: Mapping[str, str] | Iterable[str] | None) -> dict[str, str]:
+    if changed_paths is None:
+        return {}
+    if isinstance(changed_paths, Mapping):
+        return dict(changed_paths)
+    return {path: "M" for path in changed_paths}
+
+
+def review(
+    additions: list[tuple[str, str]],
+    *,
+    changed_paths: Mapping[str, str] | Iterable[str] | None = None,
+) -> list[Finding]:
     findings: list[Finding] = []
-    production_changed = False
-    tests_changed = False
+    statuses = _normalize_statuses(changed_paths)
+    for path, _ in additions:
+        statuses.setdefault(path, "M")
+    production_changed = any(path.startswith("src/") for path in statuses)
+    tests_changed = any(
+        (path.startswith("tests/") or path.startswith("evals/")) and status != "D"
+        for path, status in statuses.items()
+    )
 
     for path, line in additions:
-        if path.startswith("src/"):
-            production_changed = True
-        if path.startswith("tests/") or path.startswith("evals/"):
-            tests_changed = True
-
-        if SECRET.search(line):
-            findings.append(Finding("error", path, line, "possible hardcoded secret"))
-        if path.startswith("src/") and path != "src/sql_agent/validation.py":
+        has_secret = any(pattern.search(line) for _, pattern in SECRET_PATTERNS)
+        # Never echo a line that contains a credential, whichever rule matched it.
+        shown = "" if has_secret else line.strip()
+        if has_secret:
+            findings.append(Finding("error", path, "", "possible hardcoded secret"))
+        if (
+            path.startswith("src/")
+            and path.endswith(SQL_SOURCE_SUFFIXES)
+            and path != READ_ONLY_POLICY_MODULE
+            and not _is_comment(path, line.lstrip())
+        ):
             if HIGH_RISK_SQL.search(line):
                 findings.append(
                     Finding(
                         "error",
                         path,
-                        line,
+                        shown,
                         "write or administrative SQL keyword reached production code; "
                         "confirm read-only enforcement",
                     )
                 )
-            if UNSAFE_SQL_INTERPOLATION.search(line):
+            if (
+                path.endswith(".py")
+                and UNSAFE_SQL_INTERPOLATION.search(line)
+                and not _only_integer_placeholders(line)
+            ):
                 findings.append(
                     Finding(
                         "error",
                         path,
-                        line,
+                        shown,
                         "SQL appears to be interpolated before execution",
                     )
                 )
-        if ("from langfuse" in line or "import langfuse" in line) and path != (
-            "src/sql_agent/telemetry.py"
+        if (
+            path.endswith(".py")
+            and LANGFUSE_IMPORT.search(line)
+            and path not in ALLOWED_LANGFUSE_MODULES
         ):
             findings.append(
                 Finding(
                     "error",
                     path,
-                    line,
+                    shown,
                     "Langfuse must be accessed through the resilient telemetry adapter",
                 )
             )
+    if READ_ONLY_POLICY_MODULE in statuses:
+        findings.append(
+            Finding(
+                "warning",
+                READ_ONLY_POLICY_MODULE,
+                "",
+                "read-only SQL enforcement changed; requires an explicit SQL-safety review",
+            )
+        )
     if production_changed and not tests_changed:
         findings.append(
             Finding(
@@ -115,8 +219,12 @@ def main() -> int:
     parser.add_argument("--head", required=True)
     args = parser.parse_args()
 
-    additions = changed_lines(args.base, args.head)
-    findings = review(additions)
+    statuses = changed_files(args.base, args.head)
+    additions, unscannable = changed_lines(args.base, args.head, statuses)
+    findings = review(additions, changed_paths=statuses)
+    findings.extend(
+        Finding("error", path, "", "changed file could not be scanned") for path in unscannable
+    )
     if not findings:
         print("Project PR review passed: no high-risk findings in changed lines.")
         return 0
