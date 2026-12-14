@@ -13,6 +13,7 @@
 - Integrity checks: `make integrity`
 - Security/dependency audit: `make audit`
 - Changed-line PR risk review: `make review-diff BASE_REF=<base> HEAD_REF=<head>`
+- Pre-commit checks: `make pre-commit` (staged files only)
 
 The project uses `uv` and requires both `pyproject.toml` and `uv.lock`. When dependencies or tool configuration change, update `pyproject.toml`, run `uv lock`, then run `uv sync --locked --all-groups`. Never hand-edit `uv.lock`; use `uv lock --check` to verify it is current. The Makefile's `--locked --no-sync` commands intentionally run only against the already-synchronized locked environment.
 
@@ -23,6 +24,7 @@ The project uses `uv` and requires both `pyproject.toml` and `uv.lock`. When dep
 - Keep application code under `src/sql_agent/`, tests under `tests/`, and repository checks under `scripts/`.
 - `make format` may modify Python files; `make lint` is check-only. `make check-fast` is suitable for focused local iteration, `make ci` is the CI-equivalent gate, while `make verify` includes the full standard test, architecture, and hygiene suite.
 - `make audit` and `make integrity` are additional checks and are not included in `make verify` unless the workflow explicitly requires them.
+- The pre-commit hook must stay fast and staged-file-only. The pre-push hook runs `make check-fast`; neither hook starts PostgreSQL or Ollama.
 
 ## Branching
 - Keep the default branch stable. Once the repository has an initial commit, start each independent change on a short-lived branch from the latest default branch. The initial repository bootstrap can go directly on the default branch.

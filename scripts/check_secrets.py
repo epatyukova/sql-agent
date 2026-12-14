@@ -34,6 +34,8 @@ TEXT_EXTENSIONS = {
     ".sh",
     ".cfg",
     ".ini",
+    ".pem",
+    ".key",
     "",
 }
 
@@ -69,9 +71,33 @@ def scan_repository(root: Path) -> list[str]:
     return findings
 
 
+def scan_staged(root: Path) -> list[str]:
+    """Scan the staged index blobs, not working-tree files, for credentials."""
+    # Imported lazily so other scripts can import SECRET_PATTERNS without check_staged.
+    from check_staged import SUBMODULE_MODE, read_staged_blob, staged_entries
+
+    findings: list[str] = []
+    for entry in staged_entries(root):
+        path = Path(entry.path)
+        if entry.mode == SUBMODULE_MODE or path.name in IGNORED_FILES:
+            continue
+        if path.suffix.lower() not in TEXT_EXTENSIONS and not path.name.startswith(".env"):
+            continue
+        blob = read_staged_blob(entry, root)
+        if blob is None:
+            findings.append(f"{entry.path}: staged content could not be read")
+            continue
+        content = blob.decode("utf-8", errors="replace")
+        for line_no, line in enumerate(content.splitlines(), start=1):
+            for label, pattern in SECRET_PATTERNS:
+                if pattern.search(line):
+                    findings.append(f"{entry.path}:{line_no}: potential {label}")
+    return findings
+
+
 def main() -> int:
     root = Path(__file__).resolve().parent.parent
-    findings = scan_repository(root)
+    findings = scan_staged(root) if "--staged" in sys.argv[1:] else scan_repository(root)
     if findings:
         for finding in findings:
             print(f"SECRET CHECK FAILED: {finding}", file=sys.stderr)
