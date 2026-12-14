@@ -60,6 +60,7 @@ def test_review_diff_langfuse_import_detection() -> None:
     # Rule definitions, prose, and the telemetry adapter itself are not direct imports.
     benign = [
         ("scripts/review_diff.py", 'if "from langfuse" in line or "import langfuse" in line:'),
+        ("scripts/harness_telemetry.py", "from langfuse import Langfuse"),
         ("README.md", "Do not use `from langfuse import get_client` directly."),
         ("src/sql_agent/telemetry.py", "from langfuse import get_client"),
     ]
@@ -310,6 +311,7 @@ def test_pre_commit_lints_staged_content_not_the_working_tree(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     pre_commit = _load_script("pre_commit")
+    monkeypatch.setenv("HARNESS_TELEMETRY", "0")
     monkeypatch.setattr(pre_commit, "RUFF", [sys.executable, "-m", "ruff"])
     real_run = pre_commit.run
 
@@ -344,9 +346,38 @@ def test_pre_commit_skips_ruff_when_no_python_is_staged(
         commands.append(command)
         return 0
 
+    artifacts = git_repo / "harness-artifacts"
+    monkeypatch.setenv("HARNESS_ARTIFACT_DIR", str(artifacts))
+    monkeypatch.delenv("HARNESS_TELEMETRY", raising=False)
     monkeypatch.setattr(pre_commit, "run", _run)
     (git_repo / "notes.md").write_text("hello\n", encoding="utf-8")
     _git(git_repo, "add", "notes.md")
     assert pre_commit.main() == 0
     assert len(commands) == 2
     assert all("ruff" not in " ".join(command) for command in commands)
+    assert len(list(artifacts.glob("harness-*.json"))) == 1
+
+
+@pytest.mark.parametrize("check_exit_code", [0, 1])
+def test_pre_commit_result_is_unaffected_when_telemetry_cannot_load(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    check_exit_code: int,
+) -> None:
+    pre_commit = _load_script("pre_commit")
+    monkeypatch.setenv("HARNESS_ARTIFACT_DIR", str(tmp_path))
+    monkeypatch.delenv("HARNESS_TELEMETRY", raising=False)
+    monkeypatch.setitem(sys.modules, "harness_telemetry", None)
+    monkeypatch.setattr(pre_commit, "run", lambda _command, **_: check_exit_code)
+    monkeypatch.setattr(pre_commit, "staged_entries", lambda: [])
+
+    assert pre_commit.main() == check_exit_code
+    assert list(tmp_path.glob("harness-*.json")) == []
+
+
+def test_git_hooks_use_the_locked_project_interpreter() -> None:
+    hooks_dir = SCRIPTS_DIR.parent / ".githooks"
+    for hook in ("pre-commit", "pre-push"):
+        body = (hooks_dir / hook).read_text(encoding="utf-8")
+        assert "uv run --locked --no-sync python scripts/" in body
+        assert "python3 " not in body

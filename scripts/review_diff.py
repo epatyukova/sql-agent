@@ -7,12 +7,14 @@ CodeQL and human review; it never edits files or attempts to merge a PR.
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import re
 import subprocess
 import sys
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
+from pathlib import Path
 
 from check_secrets import SECRET_PATTERNS
 
@@ -54,6 +56,7 @@ LANGFUSE_IMPORT = re.compile(
     r"^\s*(?:from\s+langfuse(?:\.[A-Za-z0-9_]+)*\s+import\b|import\s+langfuse\b)"
 )
 ALLOWED_LANGFUSE_MODULES = {
+    "scripts/harness_telemetry.py",
     "src/sql_agent/telemetry.py",
 }
 READ_ONLY_POLICY_MODULE = "src/sql_agent/validation.py"
@@ -214,10 +217,31 @@ def review(
     return findings
 
 
+def write_summary_json(path: Path, findings: list[Finding]) -> None:
+    """Write finding counts only; a write failure must not change the review verdict."""
+    errors = sum(finding.severity == "error" for finding in findings)
+    summary = {
+        "review_errors": errors,
+        "review_warnings": len(findings) - errors,
+        "findings_total": len(findings),
+    }
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
+    except OSError as exc:
+        print(f"Warning: could not write review summary to {path}: {exc}", file=sys.stderr)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--base", required=True)
     parser.add_argument("--head", required=True)
+    parser.add_argument(
+        "--summary-json",
+        type=Path,
+        default=None,
+        help="Optional path to write a redacted JSON finding count summary.",
+    )
     args = parser.parse_args()
 
     statuses = changed_files(args.base, args.head)
@@ -226,6 +250,8 @@ def main() -> int:
     findings.extend(
         Finding("error", path, "", "changed file could not be scanned") for path in unscannable
     )
+    if args.summary_json is not None:
+        write_summary_json(args.summary_json, findings)
     if not findings:
         print("Project PR review passed: no high-risk findings in changed lines.")
         return 0
