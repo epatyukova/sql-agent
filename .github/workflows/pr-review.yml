@@ -1,0 +1,53 @@
+name: Project PR review
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pr-review-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  review:
+    name: SQL-agent risk review
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out repository history
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      # The reviewer comes from the base branch, so a PR cannot change the rules applied to itself.
+      # The PR's own copy is used only until the reviewer first exists on the base branch.
+      - name: Load trusted reviewer from the base branch
+        env:
+          BASE_REF: origin/${{ github.base_ref || 'main' }}
+          TRUSTED_DIR: ${{ runner.temp }}/trusted-review
+        run: |
+          mkdir -p "$TRUSTED_DIR"
+          for script in review_diff.py check_secrets.py; do
+            if git cat-file -e "$BASE_REF:scripts/$script" 2>/dev/null; then
+              git show "$BASE_REF:scripts/$script" > "$TRUSTED_DIR/$script"
+            else
+              echo "::warning::scripts/$script is not on $BASE_REF yet; using this PR's copy."
+              cp "scripts/$script" "$TRUSTED_DIR/$script"
+            fi
+          done
+
+      - name: Review changed code for project risks
+        env:
+          BASE_REF: origin/${{ github.base_ref || 'main' }}
+          HEAD_REF: ${{ github.event.pull_request.head.sha || github.sha }}
+          TRUSTED_DIR: ${{ runner.temp }}/trusted-review
+        run: python "$TRUSTED_DIR/review_diff.py" --base "$BASE_REF" --head "$HEAD_REF"

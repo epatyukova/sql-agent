@@ -1,4 +1,4 @@
-.PHONY: check-fast ci bootstrap format lint type test acceptance architecture hygiene audit security integrity verify run evaluate db-up db-down db-reset
+.PHONY: check-fast ci bootstrap format lint type test acceptance architecture hygiene audit security review-diff integrity verify run evaluate db-up db-down db-reset
 
 bootstrap:
 	uv sync --locked --all-groups
@@ -42,6 +42,9 @@ audit:
 security:
 	python3 scripts/check_secrets.py
 	uv run --locked --no-sync pip-audit --skip-editable
+
+review-diff:
+	python3 scripts/review_diff.py --base "$${BASE_REF:-HEAD~1}" --head "$${HEAD_REF:-HEAD}"
 
 integrity:
 	uv lock --check
