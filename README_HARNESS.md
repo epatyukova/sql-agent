@@ -26,7 +26,7 @@ This repository includes a lightweight development harness for building the SQL 
 - `make evaluate-fast` — deterministic PR evaluation suite with a JUnit XML artifact.
 - `make evaluate` — service-backed evaluation with a redacted JSON report. `make publish-evaluate` validates that report and can send scores to Langfuse from a separate job.
 - `scripts/harness_telemetry.py`, `scripts/harness_run.py`, and `scripts/harness_metrics.py` — coding-harness observability kept outside `src/sql_agent/`, writing per-`run_id` redacted JSON artifacts to `HARNESS_ARTIFACT_DIR` (`artifacts/harness`).
-- `.github/workflows/harness-metrics.yml` — scheduled/manual workflow for historical harness and GitHub PR/CI timing metrics (not a required PR status check). It builds history only from trusted runs (`ci.yml` pushes to `main` and manually dispatched `acceptance.yml` runs), records per-source download coverage in the report, and receives `HARNESS_LANGFUSE_*` secrets only on manual dispatch.
+- `.github/workflows/harness-metrics.yml` — scheduled/manual workflow for historical harness and GitHub PR/CI timing metrics (not a required PR status check). It runs only from `main`, checks out `main`, builds history only from trusted runs (`ci.yml` pushes to `main` and manually dispatched `acceptance.yml` runs on `main`), records per-source download coverage and the GitHub history window in the report, and receives `HARNESS_LANGFUSE_*` secrets only on manual dispatch of `main`.
 - `evals/harness_cases.json` and `tests/test_harness_telemetry.py` — deterministic harness telemetry, redaction, and incident-regression evaluations.
 - `.harness/workboard.json` — current lifecycle and next-task metadata.
 - `.harness/checkpoints/` — conventions for resumable handoffs.
@@ -98,7 +98,7 @@ Coding-harness telemetry lives in `scripts/harness_telemetry.py` and `scripts/ha
 
 - Set `HARNESS_TELEMETRY=0` to disable harness wrapping and artifact emission locally.
 - Git hooks run their Python scripts through `uv run --locked --no-sync python`, never the system `python3`; hook telemetry never blocks a commit or push.
-- Runtime `LANGFUSE_*` secrets reach CI only through the manually dispatched acceptance workflow.
+- Runtime `LANGFUSE_*` secrets reach CI only through the publish job of a manually dispatched acceptance run on `main`, which checks out `main` and runs only after a live evaluation report exists.
 - Ordinary PR CI (`ci.yml`) uploads redacted artifacts with zero Langfuse credentials; `pr-review.yml` stays a lean trusted-reviewer gate and does not emit harness artifacts.
 - Optional Langfuse reporting uses dedicated `HARNESS_LANGFUSE_PUBLIC_KEY`, `HARNESS_LANGFUSE_SECRET_KEY`, and `HARNESS_LANGFUSE_BASE_URL` env vars under the `coding-harness-run` trace namespace so harness traces remain isolated from runtime SQL-agent traces.
 - `scripts/harness_metrics.py` reports baselines without enforcing thresholds by default; opt-in threshold enforcement activates only with `--check-thresholds --thresholds <file>` once sufficient history (`min_runs`) exists.

@@ -831,6 +831,9 @@ def test_load_harness_events_rejects_fabricated_or_malformed_artifacts(tmp_path:
         "type": {"tests_total": "66"},
         "bool": {"duration_ms": True},
         "time": {"started_at": "yesterday"},
+        "stage-list": {"stage": []},
+        "status-list": {"status": ["passed"]},
+        "started-list": {"started_at": ["2026-12-11T16:00:00Z"]},
     }
     for name, override in bad_variants.items():
         (tmp_path / f"harness-bad-{name}.json").write_text(
@@ -946,3 +949,124 @@ def test_metrics_report_flags_incomplete_artifact_history(tmp_path: Path) -> Non
     report = json.loads(report_path.read_text(encoding="utf-8"))
     assert report["history_sources"]["complete"] is False
     assert hm.load_history_manifest(tmp_path / "missing.json")["complete"] is False
+
+
+def test_review_thresholds_are_unevaluated_without_review_events(tmp_path: Path) -> None:
+    ht = _load_script("harness_telemetry")
+    hm = _load_script("harness_metrics")
+    for index in range(3):
+        ht.write_harness_artifact(
+            _sample_event(
+                ht,
+                run_id=f"harness-ci-{index}",
+                review_errors=None,
+                review_warnings=None,
+            ),
+            artifact_dir=tmp_path,
+        )
+    summary = hm.summarize_harness_events(hm.load_harness_events(tmp_path))
+    assert summary["review_errors_total"] is None
+    assert summary["review_events"] == 0
+    result = hm.evaluate_thresholds(summary, hm.ThresholdPolicy(min_runs=3, max_review_errors=0))
+    assert result["enforced"] is True
+    assert result["reason"] == "missing_metric_data"
+    assert "review_errors_total" in result["unevaluated"]
+
+
+def test_fetch_github_metrics_paginates_a_bounded_history_window(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    hm = _load_script("harness_metrics")
+    monkeypatch.setattr(hm, "GITHUB_PAGE_SIZE", 2)
+    monkeypatch.setattr(hm, "GITHUB_HISTORY_PR_LIMIT", 3)
+    monkeypatch.setattr(hm, "GITHUB_HISTORY_RUN_LIMIT", 3)
+    monkeypatch.setattr(hm, "GITHUB_HISTORY_REVIEW_LIMIT", 3)
+    calls: list[str] = []
+
+    def _page(url: str) -> int:
+        if "page=2" in url:
+            return 2
+        return 1
+
+    def fake_get(url: str, token: str) -> Any:
+        calls.append(url)
+        page = _page(url)
+        if "/pulls?" in url:
+            if page == 1:
+                return [
+                    {
+                        "number": number,
+                        "created_at": "2026-12-11T10:00:00Z",
+                        "head": {"sha": f"sha-{number}"},
+                    }
+                    for number in (1, 2)
+                ]
+            return [
+                {
+                    "number": 3,
+                    "created_at": "2026-12-11T10:00:00Z",
+                    "head": {"sha": "sha-3"},
+                },
+                {
+                    "number": 4,
+                    "created_at": "2026-12-11T10:00:00Z",
+                    "head": {"sha": "sha-4"},
+                },
+            ]
+        if "/reviews" in url:
+            if page == 1:
+                return [
+                    {"submitted_at": "2026-12-11T11:00:00Z"},
+                    {"submitted_at": "2026-12-11T12:00:00Z"},
+                ]
+            return [
+                {"submitted_at": "2026-12-11T09:00:00Z"},
+                {"submitted_at": "2026-12-11T13:00:00Z"},
+            ]
+        if "/runs" in url:
+            run = {
+                "status": "completed",
+                "conclusion": "success",
+                "path": hm.CI_WORKFLOW_PATH,
+                "event": "push",
+                "created_at": "2026-12-11T10:00:00Z",
+                "updated_at": "2026-12-11T10:01:00Z",
+                "run_attempt": 1,
+            }
+            if page == 1:
+                return {
+                    "workflow_runs": [
+                        {**run, "head_sha": "c1"},
+                        {**run, "head_sha": "c2"},
+                    ]
+                }
+            return {
+                "workflow_runs": [
+                    {**run, "head_sha": "c3"},
+                    {**run, "head_sha": "c4"},
+                ]
+            }
+        raise AssertionError(url)
+
+    monkeypatch.setattr(hm, "_github_get_json", fake_get)
+    summary = hm.fetch_github_metrics("owner/repo", "token")
+    assert summary is not None
+    assert summary["pull_requests_evaluated"] == 3
+    assert summary["github_history"]["pull_requests_fetched"] == 3
+    assert summary["github_history"]["pull_requests_truncated"] is True
+    assert summary["github_history"]["workflow_runs_truncated"] is True
+    assert summary["github_history"]["reviews_truncated"] is True
+    assert summary["github_history"]["complete"] is False
+    assert any("page=2" in url and "/pulls?" in url for url in calls)
+    assert any("page=2" in url and "/runs" in url for url in calls)
+    assert any("page=2" in url and "/reviews" in url for url in calls)
+
+
+def test_harness_metrics_workflow_uses_main_and_trusted_acceptance_history() -> None:
+    workflow = (REPO_ROOT / ".github" / "workflows" / "harness-metrics.yml").read_text(
+        encoding="utf-8"
+    )
+    assert "if: github.ref == 'refs/heads/main'" in workflow
+    assert "ref: main" in workflow
+    assert "collect acceptance.yml --branch main --event workflow_dispatch" in workflow
+    assert "HARNESS_LANGFUSE_SECRET_KEY" in workflow

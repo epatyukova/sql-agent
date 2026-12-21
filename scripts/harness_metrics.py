@@ -36,6 +36,10 @@ DEFAULT_HARNESS_CASES_PATH = Path(__file__).resolve().parent.parent / "evals" / 
 CI_WORKFLOW_FILE = "ci.yml"
 CI_WORKFLOW_PATH = f".github/workflows/{CI_WORKFLOW_FILE}"
 REDACTED_VALUE = "[REDACTED]"
+GITHUB_PAGE_SIZE = 100
+GITHUB_HISTORY_PR_LIMIT = 100
+GITHUB_HISTORY_RUN_LIMIT = 100
+GITHUB_HISTORY_REVIEW_LIMIT = 100
 COUNT_FIELDS = (
     "files_changed",
     "diff_insertions",
@@ -88,15 +92,20 @@ def is_valid_harness_event(data: Any) -> bool:
         return False
     if not isinstance(data.get("run_id"), str) or not data["run_id"]:
         return False
+    stage, status, command = data.get("stage"), data.get("status"), data.get("command")
+    started_at = data.get("started_at")
     if (
-        data.get("stage") not in ALLOWED_STAGES
-        or data.get("status") not in ALLOWED_STATUSES
-        or data.get("command") not in ALLOWED_COMMANDS
+        not isinstance(stage, str)
+        or not isinstance(status, str)
+        or not isinstance(command, str)
+        or stage not in ALLOWED_STAGES
+        or status not in ALLOWED_STATUSES
+        or command not in ALLOWED_COMMANDS
     ):
         return False
     if not _is_count(data.get("duration_ms")) or not isinstance(data.get("exit_code"), int):
         return False
-    if _parse_iso_timestamp(data.get("started_at")) is None:
+    if not isinstance(started_at, str) or _parse_iso_timestamp(started_at) is None:
         return False
     for field in COUNT_FIELDS:
         if data.get(field) is not None and not _is_count(data[field]):
@@ -116,7 +125,11 @@ def load_harness_events(artifact_dir: Path) -> list[dict[str, Any]]:
             data = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, UnicodeDecodeError, json.JSONDecodeError):
             continue
-        if is_valid_harness_event(data):
+        try:
+            valid = is_valid_harness_event(data)
+        except (TypeError, AttributeError, ValueError):
+            continue
+        if valid:
             events.setdefault(data["run_id"], data)
     return list(events.values())
 
@@ -131,6 +144,7 @@ def summarize_harness_events(events: Sequence[Mapping[str, Any]]) -> dict[str, A
     eval_counts_by_command: dict[str, list[int]] = defaultdict(lambda: [0, 0])
     review_errors_total = 0
     review_warnings_total = 0
+    review_events = 0
     secret_redaction_failures = 0
     input_tokens_total = 0
     output_tokens_total = 0
@@ -160,6 +174,7 @@ def summarize_harness_events(events: Sequence[Mapping[str, Any]]) -> dict[str, A
 
         r_errors = event.get("review_errors")
         if isinstance(r_errors, int):
+            review_events += 1
             review_errors_total += r_errors
         r_warnings = event.get("review_warnings")
         if isinstance(r_warnings, int):
@@ -219,8 +234,9 @@ def summarize_harness_events(events: Sequence[Mapping[str, Any]]) -> dict[str, A
             for command, (passed, total) in sorted(eval_counts_by_command.items())
         },
         "duration_ms_by_stage": duration_summary,
-        "review_errors_total": review_errors_total,
-        "review_warnings_total": review_warnings_total,
+        "review_errors_total": review_errors_total if review_events else None,
+        "review_warnings_total": review_warnings_total if review_events else None,
+        "review_events": review_events,
         "secret_redaction_failures": secret_redaction_failures,
         "total_input_tokens": input_tokens_total if has_tokens else None,
         "total_output_tokens": output_tokens_total if has_tokens else None,
@@ -343,37 +359,77 @@ def _github_get_json(url: str, token: str) -> Any:
         return json.loads(response.read().decode("utf-8"))
 
 
+def _github_page_url(base_url: str, page: int) -> str:
+    separator = "&" if "?" in base_url else "?"
+    return f"{base_url}{separator}per_page={GITHUB_PAGE_SIZE}&page={page}"
+
+
+def _github_paginate_list(url: str, token: str, *, limit: int) -> tuple[list[Any], bool]:
+    """Fetch list pages until the bounded history window is filled or the API ends."""
+    collected: list[Any] = []
+    page = 1
+    while len(collected) < limit:
+        payload = _github_get_json(_github_page_url(url, page), token)
+        if not isinstance(payload, list) or not payload:
+            return collected, False
+        collected.extend(payload)
+        if len(payload) < GITHUB_PAGE_SIZE:
+            return collected[:limit], len(collected) > limit
+        page += 1
+    return collected[:limit], True
+
+
+def _github_paginate_workflow_runs(url: str, token: str, *, limit: int) -> tuple[list[Any], bool]:
+    collected: list[Any] = []
+    page = 1
+    while len(collected) < limit:
+        payload = _github_get_json(_github_page_url(url, page), token)
+        runs = payload.get("workflow_runs") if isinstance(payload, dict) else None
+        if not isinstance(runs, list) or not runs:
+            return collected, False
+        collected.extend(runs)
+        if len(runs) < GITHUB_PAGE_SIZE:
+            return collected[:limit], len(collected) > limit
+        page += 1
+    return collected[:limit], True
+
+
 def fetch_github_metrics(repo: str, token: str | None) -> dict[str, Any] | None:
     """Best-effort GitHub REST API fetch for scheduled/manual historical reporting."""
     if not repo or not token:
         return None
     try:
-        raw_prs = _github_get_json(
-            f"https://api.github.com/repos/{repo}/pulls?state=all&per_page=20",
+        raw_prs, prs_truncated = _github_paginate_list(
+            f"https://api.github.com/repos/{repo}/pulls?state=all",
             token,
+            limit=GITHUB_HISTORY_PR_LIMIT,
         )
-        raw_runs = _github_get_json(
-            f"https://api.github.com/repos/{repo}/actions/workflows/{CI_WORKFLOW_FILE}/runs?per_page=50",
+        raw_runs, runs_truncated = _github_paginate_workflow_runs(
+            f"https://api.github.com/repos/{repo}/actions/workflows/{CI_WORKFLOW_FILE}/runs",
             token,
+            limit=GITHUB_HISTORY_RUN_LIMIT,
         )
     except (urllib.error.URLError, TimeoutError, json.JSONDecodeError, OSError):
         return None
 
     prs: list[dict[str, Any]] = []
-    for pr in raw_prs if isinstance(raw_prs, list) else []:
+    reviews_truncated = False
+    for pr in raw_prs:
         if not isinstance(pr, dict):
             continue
         first_review_at: str | None = None
         pr_number = pr.get("number")
         if isinstance(pr_number, int):
             with suppress(urllib.error.URLError, TimeoutError, json.JSONDecodeError, OSError):
-                reviews = _github_get_json(
-                    f"https://api.github.com/repos/{repo}/pulls/{pr_number}/reviews?per_page=10",
+                reviews, truncated = _github_paginate_list(
+                    f"https://api.github.com/repos/{repo}/pulls/{pr_number}/reviews",
                     token,
+                    limit=GITHUB_HISTORY_REVIEW_LIMIT,
                 )
+                reviews_truncated = reviews_truncated or truncated
                 submitted = [
                     str(r["submitted_at"])
-                    for r in (reviews if isinstance(reviews, list) else [])
+                    for r in reviews
                     if isinstance(r, dict) and isinstance(r.get("submitted_at"), str)
                 ]
                 if submitted:
@@ -389,9 +445,19 @@ def fetch_github_metrics(repo: str, token: str | None) -> dict[str, Any] | None:
             }
         )
 
-    runs_list = raw_runs.get("workflow_runs", []) if isinstance(raw_runs, dict) else []
-    workflow_runs = [r for r in runs_list if isinstance(r, dict)]
-    return summarize_github_workflow_metrics(prs, workflow_runs, workflow_path=CI_WORKFLOW_PATH)
+    workflow_runs = [r for r in raw_runs if isinstance(r, dict)]
+    summary = summarize_github_workflow_metrics(prs, workflow_runs, workflow_path=CI_WORKFLOW_PATH)
+    summary["github_history"] = {
+        "pull_requests_fetched": len(prs),
+        "pull_request_limit": GITHUB_HISTORY_PR_LIMIT,
+        "pull_requests_truncated": prs_truncated,
+        "workflow_runs_fetched": len(workflow_runs),
+        "workflow_run_limit": GITHUB_HISTORY_RUN_LIMIT,
+        "workflow_runs_truncated": runs_truncated,
+        "reviews_truncated": reviews_truncated,
+        "complete": not (prs_truncated or runs_truncated or reviews_truncated),
+    }
+    return summary
 
 
 def load_threshold_policy(path: Path) -> ThresholdPolicy:
@@ -482,6 +548,8 @@ def evaluate_thresholds(
                 violations.append(f"stage {stage} p95_ms {p95} > {limit_ms}")
 
     review_errors = summary.get("review_errors_total")
+    if policy.max_review_errors is not None and not isinstance(review_errors, int):
+        unevaluated.append("review_errors_total")
     if (
         policy.max_review_errors is not None
         and isinstance(review_errors, int)

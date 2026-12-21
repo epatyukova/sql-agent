@@ -258,13 +258,13 @@ def publish_evaluation_report(report: dict[str, Any], telemetry: Telemetry) -> b
             ) as observation:
                 observation.update(output={"passed": turn["passed"], "scores": turn["scores"]})
                 for metric_name, metric_value in turn["scores"].items():
-                    telemetry.score_current_trace(
+                    if not telemetry.score_current_trace(
                         name=metric_name,
                         value=metric_value,
                         data_type="NUMERIC",
-                    )
-        telemetry.flush()
-        return True
+                    ):
+                        return False
+        return telemetry.flush()
     except Exception:
         return False
 
@@ -594,14 +594,18 @@ def main() -> int:
         except (OSError, UnicodeDecodeError, json.JSONDecodeError, ValueError) as exc:
             console.print(f"[red]Cannot publish evaluation report: {exc}[/red]")
             return 1
-        published = publish_evaluation_report(report, create_telemetry())
-        if published:
+        telemetry = create_telemetry()
+        if not telemetry.available:
+            if telemetry.config.enabled:
+                console.print("[red]Publishing evaluation scores failed.[/red]")
+                return 1
+            console.print("Langfuse credentials unavailable; scores were not sent.")
+            return 0
+        if publish_evaluation_report(report, telemetry):
             console.print(f"Published evaluation scores from {args.publish_report}")
-        else:
-            console.print(
-                "Langfuse credentials unavailable or publishing failed; scores were not sent."
-            )
-        return 0
+            return 0
+        console.print("[red]Publishing evaluation scores failed.[/red]")
+        return 1
 
     runtime = build_runtime()
 

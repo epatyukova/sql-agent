@@ -190,9 +190,9 @@ class Telemetry:
         value: float | str,
         data_type: str = "NUMERIC",
         comment: str | None = None,
-    ) -> None:
+    ) -> bool:
         if not self.available:
-            return
+            return False
         try:
             self._client.score_current_trace(
                 name=name,
@@ -201,7 +201,8 @@ class Telemetry:
                 comment=comment,
             )
         except Exception:
-            return
+            return False
+        return True
 
     def sync_eval_dataset(
         self,
@@ -229,10 +230,14 @@ class Telemetry:
         except Exception:
             return False
 
-    def flush(self) -> None:
-        if self._client is not None:
-            with suppress(Exception):
-                self._client.flush()
+    def flush(self) -> bool:
+        if self._client is None:
+            return False
+        try:
+            self._client.flush()
+        except Exception:
+            return False
+        return True
 
 
 def create_telemetry(*, load_dotenv_file: bool = True) -> Telemetry:

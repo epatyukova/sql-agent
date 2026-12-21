@@ -11,6 +11,8 @@ jobs:
     name: Pagila live acceptance
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    outputs:
+      report_ready: ${{ steps.report-status.outputs.ready }}
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
@@ -57,12 +59,23 @@ jobs:
           EVAL_ARGS: --redact-notes
         run: make evaluate
 
+      - name: Record whether the evaluation report exists
+        id: report-status
+        if: always()
+        run: |
+          if [ -f artifacts/evaluation-live.json ]; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Upload evaluation results
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: service-backed-evaluation-results
           path: artifacts/evaluation-live.json
+          if-no-files-found: ignore
 
       - name: Upload redacted harness telemetry artifacts
         if: always()
@@ -87,10 +100,12 @@ jobs:
         if: always()
         run: make db-down
 
+  # Langfuse secrets and this job run only from main, with a checkout of main.
+  # A dispatch of another ref can still run the secret-free live stack.
   publish-scores:
     name: Publish evaluation scores
     needs: live-stack
-    if: always()
+    if: ${{ !cancelled() && needs.live-stack.outputs.report_ready == 'true' && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -98,6 +113,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           persist-credentials: false
+          ref: main
 
       - name: Set up Python
         uses: actions/setup-python@v5

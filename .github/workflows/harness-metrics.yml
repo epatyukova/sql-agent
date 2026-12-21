@@ -15,8 +15,12 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # Optional harness Langfuse secrets and this job run only from main, with a
+  # checkout of main, so a dispatch of another ref cannot execute unreviewed code
+  # with HARNESS_LANGFUSE_* credentials.
   metrics:
     name: Historical harness metrics
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -24,6 +28,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           persist-credentials: false
+          ref: main
 
       - name: Set up Python
         uses: actions/setup-python@v5
@@ -40,8 +45,8 @@ jobs:
         run: uv sync --locked --all-groups
 
       # Only runs whose code was already trusted feed the baseline: CI on pushes to main
-      # (reviewed, merged code) and manually dispatched acceptance runs. PR runs, including
-      # forks, could upload fabricated artifacts.
+      # (reviewed, merged code) and manually dispatched acceptance runs on main. PR runs,
+      # including forks, and acceptance dispatches from other refs could upload fabricated artifacts.
       - name: Download recent harness artifacts from trusted runs
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -76,13 +81,13 @@ jobs:
               <<<"$sources")
           }
           collect ci.yml --branch main --event push
-          collect acceptance.yml --event workflow_dispatch
+          collect acceptance.yml --branch main --event workflow_dispatch
           find "$HISTORY_DIR/downloads" -name 'harness-*.json' -exec mv -n {} "$HISTORY_DIR/" \;
           rm -rf "$HISTORY_DIR/downloads"
           jq -n --argjson s "$sources" '{sources: $s}' > artifacts/harness-history-sources.json
           cat artifacts/harness-history-sources.json
 
-      # Langfuse secrets reach this workflow only on manual dispatch; scheduled runs stay credential-free.
+      # Langfuse secrets reach this workflow only on manual dispatch of main; scheduled runs stay credential-free.
       # This run's own telemetry goes to a separate directory so it is not counted as history.
       - name: Run deterministic harness and agent evaluations
         env:

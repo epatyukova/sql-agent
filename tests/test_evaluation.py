@@ -476,6 +476,75 @@ def test_publish_report_cli_does_not_start_live_runtime(
     assert main() == 0
 
 
+def test_publish_report_cli_fails_when_configured_publish_errors(
+    tmp_path: Path,
+    monkeypatch: Any,
+) -> None:
+    path = tmp_path / "evaluation-live.json"
+    path.write_text(json.dumps(_valid_report()), encoding="utf-8")
+
+    class _BrokenClient:
+        @contextmanager
+        def start_as_current_observation(self, **kwargs: Any) -> Iterator[Any]:
+            raise RuntimeError("langfuse outage")
+
+        def score_current_trace(self, **kwargs: Any) -> None:
+            raise RuntimeError("langfuse outage")
+
+        def flush(self) -> None:
+            raise RuntimeError("langfuse outage")
+
+    telemetry = Telemetry(TelemetryConfig(enabled=True), client=_BrokenClient())
+    monkeypatch.setattr("sql_agent.evaluation.build_runtime", lambda: None)
+    monkeypatch.setattr("sql_agent.evaluation.create_telemetry", lambda: telemetry)
+    monkeypatch.setattr(
+        "sys.argv",
+        ["sql_agent.evaluation", "--publish-report", str(path)],
+    )
+    assert main() == 1
+
+
+def test_publish_evaluation_report_fails_when_score_or_flush_fails() -> None:
+    class _FakeObservation:
+        def update(self, **kwargs: Any) -> None:
+            return
+
+    class _ScoreFailClient:
+        @contextmanager
+        def start_as_current_observation(self, **kwargs: Any) -> Iterator[_FakeObservation]:
+            yield _FakeObservation()
+
+        def score_current_trace(self, **kwargs: Any) -> None:
+            raise RuntimeError("score failed")
+
+        def flush(self) -> None:
+            return
+
+    class _FlushFailClient:
+        @contextmanager
+        def start_as_current_observation(self, **kwargs: Any) -> Iterator[_FakeObservation]:
+            yield _FakeObservation()
+
+        def score_current_trace(self, **kwargs: Any) -> None:
+            return
+
+        def flush(self) -> None:
+            raise RuntimeError("flush failed")
+
+    assert (
+        publish_evaluation_report(
+            _valid_report(), Telemetry(TelemetryConfig(enabled=True), client=_ScoreFailClient())
+        )
+        is False
+    )
+    assert (
+        publish_evaluation_report(
+            _valid_report(), Telemetry(TelemetryConfig(enabled=True), client=_FlushFailClient())
+        )
+        is False
+    )
+
+
 def test_acceptance_workflow_keeps_langfuse_secrets_off_the_live_runner() -> None:
     workflow = (
         Path(__file__).resolve().parents[1] / ".github" / "workflows" / "acceptance.yml"
@@ -489,6 +558,10 @@ def test_acceptance_workflow_keeps_langfuse_secrets_off_the_live_runner() -> Non
     assert "needs: live-stack" in publish_job
     assert "LANGFUSE_SECRET_KEY" in publish_job
     assert "make publish-evaluate" in publish_job
+    assert "github.ref == 'refs/heads/main'" in publish_job
+    assert "ref: main" in publish_job
+    assert "report_ready" in live_job
+    assert "report_ready == 'true'" in publish_job
     makefile = (Path(__file__).resolve().parents[1] / "Makefile").read_text(encoding="utf-8")
     assert "--publish-report" in makefile
     assert "make evaluate" not in publish_job
