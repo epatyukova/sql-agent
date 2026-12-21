@@ -48,6 +48,7 @@ The project uses `uv` and requires both `pyproject.toml` and `uv.lock`. When dep
 
 - Keep model calls, SQL validation, database execution, formatting, evaluation, and telemetry in separate modules.
 - Langfuse is best-effort observability; a telemetry outage must not fail a user query.
+- Import the Langfuse SDK only inside the resilient adapters: `src/sql_agent/telemetry.py` (runtime) and `scripts/harness_telemetry.py` (coding harness). Every other module calls those adapters.
 
 
 ## Verifying your work
@@ -71,3 +72,4 @@ The project uses `uv` and requires both `pyproject.toml` and `uv.lock`. When dep
 ## Things AGENTS get wrong
 - Do not run `uv run --no-sync` before `pyproject.toml`, `uv.lock`, and the synchronized environment exist.
 - Do not bypass `--locked` or regenerate `uv.lock` as an incidental side effect of a check.
+- Do not add `import langfuse` or `from langfuse import ...` outside the resilient adapters. The PR review runs `python "$TRUSTED_DIR/review_diff.py" --base "$BASE_REF" --head "$HEAD_REF"`, with `review_diff.py` loaded from the base branch, and fails the line with `Langfuse must be accessed through the resilient telemetry adapter`. That check currently flags `scripts/harness_telemetry.py` (`from langfuse import Langfuse`) and `tests/test_harness_telemetry.py` (`import langfuse`) whenever those lines are part of the diff and the base reviewer does not already allow them. Keep the SDK import lazy and inside `try`/`except` in `src/sql_agent/telemetry.py` and `scripts/harness_telemetry.py` only. Call `Telemetry` or `HarnessTelemetry` from every other module. A same-PR edit to `ALLOWED_LANGFUSE_MODULES` does not clear the error, because CI applies the base branch's reviewer to the PR. Land an allowlist change on the default branch in a diff that adds no Langfuse import, then rebase, before adding a new import line.
