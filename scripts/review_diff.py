@@ -187,6 +187,7 @@ def review(
             path.endswith(".py")
             and LANGFUSE_IMPORT.search(line)
             and path not in ALLOWED_LANGFUSE_MODULES
+            and not path.startswith("tests/")
         ):
             findings.append(
                 Finding(

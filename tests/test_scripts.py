@@ -57,12 +57,14 @@ def git_repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 def test_review_diff_langfuse_import_detection() -> None:
     review_diff = _load_script("review_diff")
 
-    # Rule definitions, prose, and the telemetry adapter itself are not direct imports.
+    # Rule definitions, prose, adapters, and adapter tests are not production imports.
     benign = [
         ("scripts/review_diff.py", 'if "from langfuse" in line or "import langfuse" in line:'),
         ("scripts/harness_telemetry.py", "from langfuse import Langfuse"),
         ("README.md", "Do not use `from langfuse import get_client` directly."),
         ("src/sql_agent/telemetry.py", "from langfuse import get_client"),
+        ("scripts/harness_telemetry.py", "from langfuse import Langfuse"),
+        ("tests/test_harness_telemetry.py", "import langfuse"),
     ]
     assert review_diff.review(benign, changed_paths={"tests/test_telemetry.py"}) == []
 
