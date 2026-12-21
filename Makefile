@@ -1,4 +1,4 @@
-.PHONY: check-fast ci evaluate-fast bootstrap format lint type test acceptance architecture hygiene audit security review-diff pre-commit integrity verify run evaluate db-up db-down db-reset
+.PHONY: check-fast ci evaluate-fast bootstrap format lint type test acceptance architecture hygiene audit security review-diff pre-commit integrity verify run evaluate publish-evaluate db-up db-down db-reset
 
 EVAL_ARTIFACT_DIR ?= artifacts
 HARNESS_ARTIFACT_DIR ?= artifacts/harness
@@ -93,6 +93,9 @@ evaluate:
 	uv run --locked --no-sync python scripts/harness_run.py --stage evaluate --command "make evaluate" --artifact-dir "$(HARNESS_ARTIFACT_DIR)" --eval-report "$$tmp" -- uv run --locked --no-sync python -m sql_agent.evaluation --report "$$tmp" $(EVAL_ARGS) || status=$$?; \
 	if [ -s "$$tmp" ]; then mv -f "$$tmp" "$$report"; else rm -f "$$tmp"; fi; \
 	exit $$status
+
+publish-evaluate:
+	uv run --locked --no-sync python -m sql_agent.evaluation --publish-report "$${EVAL_REPORT:-$(EVAL_ARTIFACT_DIR)/evaluation-live.json}"
 
 db-up:
 	docker compose up -d --wait

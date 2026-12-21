@@ -24,7 +24,7 @@ This repository includes a lightweight development harness for building the SQL 
 - `.githooks/pre-commit` — fast staged-file checks for formatting, lint, secrets, and generated artifacts, run against the staged index content rather than working-tree files.
 - `.githooks/pre-push` — offline (`UV_OFFLINE=1`) `make check-fast` gate; it does not require PostgreSQL or Ollama. It checks the current checkout and warns when that differs from the commits being pushed.
 - `make evaluate-fast` — deterministic PR evaluation suite with a JUnit XML artifact.
-- `make evaluate` — service-backed evaluation with a redacted JSON report; the manual workflow can optionally send scores to Langfuse.
+- `make evaluate` — service-backed evaluation with a redacted JSON report. `make publish-evaluate` validates that report and can send scores to Langfuse from a separate job.
 - `scripts/harness_telemetry.py`, `scripts/harness_run.py`, and `scripts/harness_metrics.py` — coding-harness observability kept outside `src/sql_agent/`, writing per-`run_id` redacted JSON artifacts to `HARNESS_ARTIFACT_DIR` (`artifacts/harness`).
 - `.github/workflows/harness-metrics.yml` — scheduled/manual workflow for historical harness and GitHub PR/CI timing metrics (not a required PR status check). It builds history only from trusted runs (`ci.yml` pushes to `main` and manually dispatched `acceptance.yml` runs), records per-source download coverage in the report, and receives `HARNESS_LANGFUSE_*` secrets only on manual dispatch.
 - `evals/harness_cases.json` and `tests/test_harness_telemetry.py` — deterministic harness telemetry, redaction, and incident-regression evaluations.
@@ -69,7 +69,7 @@ Evaluation cases should grade behavior and result semantics rather than exact SQ
 Evaluation is split into two lanes:
 
 - Fast deterministic checks run on every PR and do not require PostgreSQL, Ollama, or Langfuse.
-- Service-backed checks run manually and cover real database queries, multi-turn model behavior, and optional Langfuse traces.
+- Service-backed checks run manually and cover real database queries and multi-turn model behavior. That live job stays free of Langfuse credentials. A separate fresh runner validates the redacted report and, when secrets are configured, publishes scores without starting Pagila, Ollama, or the agent.
 
 The fast lane uploads `evaluation-fast.xml`. The service-backed lane uploads `evaluation-live.json`, which contains outcomes and scores but no generated SQL, database rows, or full prompts.
 
