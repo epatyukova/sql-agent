@@ -54,6 +54,7 @@ LANGFUSE_IMPORT = re.compile(
     r"^\s*(?:from\s+langfuse(?:\.[A-Za-z0-9_]+)*\s+import\b|import\s+langfuse\b)"
 )
 ALLOWED_LANGFUSE_MODULES = {
+    "scripts/harness_telemetry.py",
     "src/sql_agent/telemetry.py",
 }
 READ_ONLY_POLICY_MODULE = "src/sql_agent/validation.py"
@@ -184,6 +185,7 @@ def review(
             path.endswith(".py")
             and LANGFUSE_IMPORT.search(line)
             and path not in ALLOWED_LANGFUSE_MODULES
+            and not path.startswith("tests/")
         ):
             findings.append(
                 Finding(
