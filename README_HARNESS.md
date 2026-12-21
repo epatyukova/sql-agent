@@ -24,7 +24,7 @@ This repository includes a lightweight development harness for building the SQL 
 - `.githooks/pre-commit` — fast staged-file checks for formatting, lint, secrets, and generated artifacts, run against the staged index content rather than working-tree files.
 - `.githooks/pre-push` — offline (`UV_OFFLINE=1`) `make check-fast` gate; it does not require PostgreSQL or Ollama. It checks the current checkout and warns when that differs from the commits being pushed.
 - `make evaluate-fast` — deterministic PR evaluation suite with a JUnit XML artifact.
-- `make evaluate` — service-backed evaluation with a redacted JSON report; the manual workflow can optionally send scores to Langfuse.
+- `make evaluate` — service-backed evaluation with a redacted JSON report. `make publish-evaluate` validates that report and can send scores to Langfuse from a separate job.
 - `.harness/workboard.json` — current lifecycle and next-task metadata.
 - `.harness/checkpoints/` — conventions for resumable handoffs.
 - `evals/cases.json` — behavioral evaluation cases for questions, follow-ups, and no-fabrication behavior.
@@ -66,7 +66,7 @@ Evaluation cases should grade behavior and result semantics rather than exact SQ
 Evaluation is split into two lanes:
 
 - Fast deterministic checks run on every PR and do not require PostgreSQL, Ollama, or Langfuse.
-- Service-backed checks run manually and cover real database queries, multi-turn model behavior, and optional Langfuse traces.
+- Service-backed checks run manually and cover real database queries and multi-turn model behavior. That live job stays free of Langfuse credentials. A separate fresh runner validates the redacted report and, when secrets are configured, publishes scores without starting Pagila, Ollama, or the agent.
 
 The fast lane uploads `evaluation-fast.xml`. The service-backed lane uploads `evaluation-live.json`, which contains outcomes and scores but no generated SQL, database rows, or full prompts.
 

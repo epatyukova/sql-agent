@@ -55,9 +55,6 @@ jobs:
         env:
           EVAL_REPORT: artifacts/evaluation-live.json
           EVAL_ARGS: --redact-notes
-          LANGFUSE_PUBLIC_KEY: ${{ secrets.LANGFUSE_PUBLIC_KEY }}
-          LANGFUSE_SECRET_KEY: ${{ secrets.LANGFUSE_SECRET_KEY }}
-          LANGFUSE_BASE_URL: ${{ secrets.LANGFUSE_BASE_URL }}
         run: make evaluate
 
       - name: Upload evaluation results
@@ -81,3 +78,43 @@ jobs:
       - name: Stop Pagila
         if: always()
         run: make db-down
+
+  publish-scores:
+    name: Publish evaluation scores
+    needs: live-stack
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          version: "0.12.13"
+          enable-cache: true
+
+      - name: Install locked dependencies
+        run: uv sync --locked --all-groups
+
+      - name: Download validated evaluation report
+        uses: actions/download-artifact@v4
+        with:
+          name: service-backed-evaluation-results
+          path: artifacts
+
+      - name: Publish validated evaluation scores
+        env:
+          EVAL_REPORT: artifacts/evaluation-live.json
+          LANGFUSE_PUBLIC_KEY: ${{ secrets.LANGFUSE_PUBLIC_KEY }}
+          LANGFUSE_SECRET_KEY: ${{ secrets.LANGFUSE_SECRET_KEY }}
+          LANGFUSE_BASE_URL: ${{ secrets.LANGFUSE_BASE_URL }}
+        run: make publish-evaluate

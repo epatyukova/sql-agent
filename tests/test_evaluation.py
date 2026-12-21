@@ -17,6 +17,9 @@ from sql_agent.evaluation import (
     compare_query_results,
     evaluation_report,
     load_eval_cases,
+    load_validated_evaluation_report,
+    main,
+    publish_evaluation_report,
     run_evaluation,
     write_evaluation_report,
 )
@@ -374,3 +377,120 @@ def test_print_report_can_redact_notes_for_shared_ci_logs() -> None:
     assert "MARY SMITH" in shown.export_text()
     assert "MARY SMITH" not in hidden_text
     assert "(redacted)" in hidden_text
+
+
+def _valid_report() -> dict[str, Any]:
+    return evaluation_report(
+        [
+            EvalTurnReport(
+                case_id="case-1",
+                turn_index=1,
+                question="private prompt",
+                expected_outcome=TurnOutcome.SUCCESS_WITH_ROWS,
+                actual_outcome=TurnOutcome.SUCCESS_WITH_ROWS,
+                scores={"outcome_match": 1.0, "sql_valid_readonly": 1.0},
+                passed=True,
+                notes="matched",
+            )
+        ]
+    )
+
+
+def test_load_validated_evaluation_report_accepts_redacted_artifact(tmp_path: Path) -> None:
+    path = tmp_path / "evaluation-live.json"
+    path.write_text(json.dumps(_valid_report()), encoding="utf-8")
+    loaded = load_validated_evaluation_report(path)
+    assert loaded["summary"]["passed_turns"] == 1
+    assert loaded["turns"][0]["case_id"] == "case-1"
+    assert "question" not in loaded["turns"][0]
+
+
+def test_load_validated_evaluation_report_rejects_producer_controlled_fields(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "evaluation-live.json"
+    tainted = _valid_report()
+    tainted["turns"][0]["sql"] = "DROP TABLE payment"
+    tainted["turns"][0]["question"] = "secret question"
+    path.write_text(json.dumps(tainted), encoding="utf-8")
+    try:
+        load_validated_evaluation_report(path)
+    except ValueError as exc:
+        assert "unexpected" in str(exc).lower() or "disallowed" in str(exc).lower()
+    else:
+        raise AssertionError("tainted report must be rejected")
+
+
+def test_publish_evaluation_report_sends_only_allowlisted_fields() -> None:
+    class _FakeObservation:
+        def update(self, **kwargs: Any) -> None:
+            return
+
+    class _FakeLangfuseClient:
+        def __init__(self) -> None:
+            self.observations: list[dict[str, Any]] = []
+            self.scores: list[dict[str, Any]] = []
+
+        @contextmanager
+        def start_as_current_observation(self, **kwargs: Any) -> Iterator[_FakeObservation]:
+            self.observations.append(dict(kwargs))
+            yield _FakeObservation()
+
+        def score_current_trace(self, **kwargs: Any) -> None:
+            self.scores.append(kwargs)
+
+        def flush(self) -> None:
+            return
+
+    fake_client = _FakeLangfuseClient()
+    telemetry = Telemetry(TelemetryConfig(enabled=True), client=fake_client)
+    publish_evaluation_report(_valid_report(), telemetry)
+
+    payload = json.dumps({"observations": fake_client.observations, "scores": fake_client.scores})
+    assert "private prompt" not in payload
+    assert "matched" not in payload
+    assert fake_client.observations[0]["input"]["case_id"] == "case-1"
+    assert {score["name"] for score in fake_client.scores} == {
+        "outcome_match",
+        "sql_valid_readonly",
+    }
+
+
+def test_publish_report_cli_does_not_start_live_runtime(
+    tmp_path: Path,
+    monkeypatch: Any,
+) -> None:
+    path = tmp_path / "evaluation-live.json"
+    path.write_text(json.dumps(_valid_report()), encoding="utf-8")
+
+    def _boom() -> None:
+        raise AssertionError("publish mode must not start the live runtime")
+
+    monkeypatch.setattr("sql_agent.evaluation.build_runtime", _boom)
+    monkeypatch.delenv("LANGFUSE_PUBLIC_KEY", raising=False)
+    monkeypatch.delenv("LANGFUSE_SECRET_KEY", raising=False)
+    monkeypatch.setattr(
+        "sys.argv",
+        ["sql_agent.evaluation", "--publish-report", str(path)],
+    )
+    assert main() == 0
+
+
+def test_acceptance_workflow_keeps_langfuse_secrets_off_the_live_runner() -> None:
+    workflow = (
+        Path(__file__).resolve().parents[1] / ".github" / "workflows" / "acceptance.yml"
+    ).read_text(encoding="utf-8")
+    live_job, _, publish_job = workflow.partition("publish-scores:")
+    assert "LANGFUSE_PUBLIC_KEY" not in live_job
+    assert "LANGFUSE_SECRET_KEY" not in live_job
+    assert "LANGFUSE_BASE_URL" not in live_job
+    assert "curl -fsSL https://ollama.com/install.sh" not in workflow
+    assert "publish-scores:" in workflow
+    assert "needs: live-stack" in publish_job
+    assert "LANGFUSE_SECRET_KEY" in publish_job
+    assert "make publish-evaluate" in publish_job
+    makefile = (Path(__file__).resolve().parents[1] / "Makefile").read_text(encoding="utf-8")
+    assert "--publish-report" in makefile
+    assert "make evaluate" not in publish_job
+    assert "make db-up" not in publish_job
+    assert "ollama" not in publish_job.lower()

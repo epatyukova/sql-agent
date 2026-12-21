@@ -1,4 +1,4 @@
-.PHONY: check-fast ci evaluate-fast bootstrap format lint type test acceptance architecture hygiene audit security review-diff pre-commit integrity verify run evaluate db-up db-down db-reset
+.PHONY: check-fast ci evaluate-fast bootstrap format lint type test acceptance architecture hygiene audit security review-diff pre-commit integrity verify run evaluate publish-evaluate db-up db-down db-reset
 
 EVAL_ARTIFACT_DIR ?= artifacts
 EVAL_ARGS ?=
@@ -68,6 +68,9 @@ run:
 evaluate:
 	mkdir -p "$(EVAL_ARTIFACT_DIR)"
 	uv run --locked --no-sync python -m sql_agent.evaluation --report "$${EVAL_REPORT:-$(EVAL_ARTIFACT_DIR)/evaluation-live.json}" $(EVAL_ARGS)
+
+publish-evaluate:
+	uv run --locked --no-sync python -m sql_agent.evaluation --publish-report "$${EVAL_REPORT:-$(EVAL_ARTIFACT_DIR)/evaluation-live.json}"
 
 db-up:
 	docker compose up -d --wait
