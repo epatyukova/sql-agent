@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import os
 import subprocess
 import sys
+import time
+from contextlib import suppress
 
 from check_staged import REGULAR_FILE_MODES, StagedEntry, read_staged_blob, staged_entries
 
@@ -40,8 +43,44 @@ def _ruff_staged(entry: StagedEntry) -> int:
     return 0
 
 
-def main() -> int:
-    entries = staged_entries()
+def _record_local_hook_event(
+    *,
+    started_at: str,
+    duration_ms: int,
+    exit_code: int,
+    files_changed: int,
+) -> None:
+    """Best-effort local-only hook telemetry (never makes network calls)."""
+    if os.getenv("HARNESS_TELEMETRY", "1").strip() == "0":
+        return
+    with suppress(Exception):
+        # Imported lazily so a telemetry problem can never block a commit.
+        from harness_telemetry import (
+            HarnessRunEvent,
+            collect_repo_metadata,
+            generate_run_id,
+            write_redacted_harness_artifact,
+        )
+
+        metadata = collect_repo_metadata()
+        event = HarnessRunEvent(
+            run_id=generate_run_id(),
+            environment=metadata["environment"] or "local",
+            stage="hook",
+            command="hook pre-commit",
+            branch=metadata["branch"],
+            commit=metadata["commit"],
+            plan=metadata["plan"],
+            started_at=started_at,
+            duration_ms=max(0, duration_ms),
+            status="passed" if exit_code == 0 else "blocked",
+            exit_code=exit_code,
+            files_changed=files_changed,
+        )
+        write_redacted_harness_artifact(event)
+
+
+def _run_checks(entries: list[StagedEntry]) -> int:
     checks = [
         [sys.executable, "scripts/check_staged.py"],
         [sys.executable, "scripts/check_secrets.py", "--staged"],
@@ -60,8 +99,24 @@ def main() -> int:
         if result:
             print(STOP_MESSAGE, file=sys.stderr)
             return result
-    print("Pre-commit checks passed.")
     return 0
+
+
+def main() -> int:
+    started_at = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+    start_monotonic = time.monotonic()
+    entries = staged_entries()
+    exit_code = _run_checks(entries)
+
+    _record_local_hook_event(
+        started_at=started_at,
+        duration_ms=int((time.monotonic() - start_monotonic) * 1000),
+        exit_code=exit_code,
+        files_changed=len(entries),
+    )
+    if exit_code == 0:
+        print("Pre-commit checks passed.")
+    return exit_code
 
 
 if __name__ == "__main__":

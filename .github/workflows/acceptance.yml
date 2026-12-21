@@ -64,6 +64,14 @@ jobs:
           name: service-backed-evaluation-results
           path: artifacts/evaluation-live.json
 
+      - name: Upload redacted harness telemetry artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: harness-acceptance-artifacts
+          path: artifacts/harness/harness-*.json
+          if-no-files-found: ignore
+
       - name: Collect model-runtime log
         if: always()
         run: docker logs ollama > /tmp/ollama.log 2>&1 || true
