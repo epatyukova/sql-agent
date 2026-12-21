@@ -17,9 +17,16 @@ jobs:
     name: Fast checks
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    env:
+      # The change under test, so harness telemetry can report its size on a clean checkout.
+      HARNESS_DIFF_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+      HARNESS_DIFF_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
 
       - name: Set up Python
         uses: actions/setup-python@v5
@@ -33,7 +40,27 @@ jobs:
           enable-cache: true
 
       - name: Install locked dependencies
+        id: deps
         run: uv sync --locked --all-groups
 
       - name: Run CI gate
         run: make ci
+
+      - name: Run deterministic evaluation suite
+        if: ${{ !cancelled() && steps.deps.outcome == 'success' }}
+        run: make evaluate-fast
+
+      - name: Upload deterministic evaluation results
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: deterministic-evaluation-results
+          path: artifacts/evaluation-fast.xml
+
+      - name: Upload redacted harness telemetry artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: harness-ci-artifacts
+          path: artifacts/harness/harness-*.json
+          if-no-files-found: ignore

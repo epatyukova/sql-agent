@@ -60,9 +60,9 @@ def test_review_diff_langfuse_import_detection() -> None:
     # Rule definitions, prose, adapters, and adapter tests are not production imports.
     benign = [
         ("scripts/review_diff.py", 'if "from langfuse" in line or "import langfuse" in line:'),
+        ("scripts/harness_telemetry.py", "from langfuse import Langfuse"),
         ("README.md", "Do not use `from langfuse import get_client` directly."),
         ("src/sql_agent/telemetry.py", "from langfuse import get_client"),
-        ("scripts/harness_telemetry.py", "from langfuse import Langfuse"),
         ("tests/test_harness_telemetry.py", "import langfuse"),
     ]
     assert review_diff.review(benign, changed_paths={"tests/test_telemetry.py"}) == []
@@ -223,3 +223,162 @@ def test_review_diff_reads_real_git_changes_robustly(git_repo: Path) -> None:
         ("error", "src/sql_agent/módulo.py"),
         ("warning", "(diff)"),
     }
+
+
+def _git_out(repo: Path, *args: str | bytes) -> bytes:
+    return subprocess.run(["git", *args], cwd=repo, check=True, capture_output=True).stdout
+
+
+def test_check_staged_blocks_forbidden_paths_and_allows_safe_paths() -> None:
+    check_staged = _load_script("check_staged")
+    blocked = [
+        ".env",
+        ".env.local",
+        ".coverage",
+        ".DS_Store",
+        "notes.swp",
+        "artifacts/evaluation-live.json",
+        ".venv/lib/python3.11/site.py",
+        ".mutmut-cache/data",
+        "backups/pagila.dump",
+        "../outside.py",
+    ]
+    assert len(check_staged.validate(blocked)) == len(blocked)
+    assert check_staged.validate([".env.example", "src/sql_agent/agent.py"]) == []
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="symlinks and raw index paths are POSIX-only")
+def test_staged_entries_include_type_changes_and_non_utf8_paths(git_repo: Path) -> None:
+    check_staged = _load_script("check_staged")
+    (git_repo / "target.py").write_text("x = 1\n", encoding="utf-8")
+    (git_repo / "link.py").symlink_to("target.py")
+    _git(git_repo, "add", ".")
+    _git(git_repo, "commit", "-q", "-m", "symlink")
+
+    (git_repo / "link.py").unlink()
+    (git_repo / "link.py").write_text("y = 2\n", encoding="utf-8")
+    _git(git_repo, "add", "link.py")
+    blob = subprocess.run(
+        ["git", "hash-object", "-w", "--stdin"],
+        cwd=git_repo,
+        input=b"z = 3\n",
+        check=True,
+        capture_output=True,
+    ).stdout.strip()
+    raw_path = b"caf\xe9.py"
+    _git_out(git_repo, "update-index", "--add", "--cacheinfo", b"100644," + blob + b"," + raw_path)
+
+    entries = {entry.path: entry for entry in check_staged.staged_entries()}
+    assert set(entries) == {"link.py", os.fsdecode(raw_path)}
+    assert entries["link.py"].mode == "100644"
+    assert check_staged.read_staged_blob(entries["link.py"]) == b"y = 2\n"
+    assert check_staged.read_staged_blob(entries[os.fsdecode(raw_path)]) == b"z = 3\n"
+
+
+def test_check_secrets_scans_staged_blobs_not_the_working_tree(
+    git_repo: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.syspath_prepend(str(SCRIPTS_DIR))
+    check_secrets = _load_script("check_secrets")
+    fake_secret = "sk-lf-" + "deadbeef" * 2
+    config = git_repo / "config.py"
+
+    # The secret is only in the staged blob; the working tree was cleaned afterwards.
+    config.write_text(f'TOKEN = "{fake_secret}"\n', encoding="utf-8")
+    _git(git_repo, "add", "config.py")
+    config.write_text('TOKEN = "clean"\n', encoding="utf-8")
+    findings = check_secrets.scan_staged(git_repo)
+    assert findings == ["config.py:1: potential Langfuse secret key"]
+    assert fake_secret not in findings[0]
+
+    # The secret is only in the working tree; the commit itself is clean.
+    _git(git_repo, "add", "config.py")
+    config.write_text(f'TOKEN = "{fake_secret}"\n', encoding="utf-8")
+    assert check_secrets.scan_staged(git_repo) == []
+
+
+def test_check_secrets_scans_pem_and_key_files(tmp_path: Path) -> None:
+    check_secrets = _load_script("check_secrets")
+    (tmp_path / "server.pem").write_text(
+        "-----BEGIN " + "PRIVATE KEY-----\nabc\n", encoding="utf-8"
+    )
+    (tmp_path / "public.pem").write_text("-----BEGIN PUBLIC KEY-----\nabc\n", encoding="utf-8")
+    assert check_secrets.scan_repository(tmp_path) == ["server.pem:1: potential Private key block"]
+
+
+def test_pre_commit_lints_staged_content_not_the_working_tree(
+    git_repo: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    pre_commit = _load_script("pre_commit")
+    monkeypatch.setenv("HARNESS_TELEMETRY", "0")
+    monkeypatch.setattr(pre_commit, "RUFF", [sys.executable, "-m", "ruff"])
+    real_run = pre_commit.run
+
+    def _run(command: list[str], *, stdin: bytes | None = None) -> int:
+        if command[1].startswith("scripts/"):
+            return 0
+        return int(real_run(command, stdin=stdin))
+
+    monkeypatch.setattr(pre_commit, "run", _run)
+    module = git_repo / "-dash.py"
+
+    # A lint error that is only staged must block the commit, even for a dash-prefixed name.
+    module.write_text("import os\n", encoding="utf-8")
+    _git(git_repo, "add", "--", "-dash.py")
+    module.write_text("x = 1\n", encoding="utf-8")
+    assert pre_commit.main() != 0
+
+    # A lint error that is only in the working tree must not block a clean staged change.
+    _git(git_repo, "add", "--", "-dash.py")
+    module.write_text("import os\n", encoding="utf-8")
+    assert pre_commit.main() == 0
+
+
+def test_pre_commit_skips_ruff_when_no_python_is_staged(
+    git_repo: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    pre_commit = _load_script("pre_commit")
+    commands: list[list[str]] = []
+
+    def _run(command: list[str], *, stdin: bytes | None = None) -> int:
+        commands.append(command)
+        return 0
+
+    artifacts = git_repo / "harness-artifacts"
+    monkeypatch.setenv("HARNESS_ARTIFACT_DIR", str(artifacts))
+    monkeypatch.delenv("HARNESS_TELEMETRY", raising=False)
+    monkeypatch.setattr(pre_commit, "run", _run)
+    (git_repo / "notes.md").write_text("hello\n", encoding="utf-8")
+    _git(git_repo, "add", "notes.md")
+    assert pre_commit.main() == 0
+    assert len(commands) == 2
+    assert all("ruff" not in " ".join(command) for command in commands)
+    assert len(list(artifacts.glob("harness-*.json"))) == 1
+
+
+@pytest.mark.parametrize("check_exit_code", [0, 1])
+def test_pre_commit_result_is_unaffected_when_telemetry_cannot_load(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    check_exit_code: int,
+) -> None:
+    pre_commit = _load_script("pre_commit")
+    monkeypatch.setenv("HARNESS_ARTIFACT_DIR", str(tmp_path))
+    monkeypatch.delenv("HARNESS_TELEMETRY", raising=False)
+    monkeypatch.setitem(sys.modules, "harness_telemetry", None)
+    monkeypatch.setattr(pre_commit, "run", lambda _command, **_: check_exit_code)
+    monkeypatch.setattr(pre_commit, "staged_entries", lambda: [])
+
+    assert pre_commit.main() == check_exit_code
+    assert list(tmp_path.glob("harness-*.json")) == []
+
+
+def test_git_hooks_use_the_locked_project_interpreter() -> None:
+    hooks_dir = SCRIPTS_DIR.parent / ".githooks"
+    for hook in ("pre-commit", "pre-push"):
+        body = (hooks_dir / hook).read_text(encoding="utf-8")
+        assert "uv run --locked --no-sync python scripts/" in body
+        assert "python3 " not in body

@@ -1,0 +1,116 @@
+name: Harness metrics
+
+on:
+  schedule:
+    - cron: "37 5 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+  pull-requests: read
+
+concurrency:
+  group: harness-metrics-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # Optional harness Langfuse secrets and this job run only from main, with a
+  # checkout of main, so a dispatch of another ref cannot execute unreviewed code
+  # with HARNESS_LANGFUSE_* credentials.
+  metrics:
+    name: Historical harness metrics
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          ref: main
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          version: "0.12.13"
+          enable-cache: true
+
+      - name: Install locked dependencies
+        run: uv sync --locked --all-groups
+
+      # Only runs whose code was already trusted feed the baseline: CI on pushes to main
+      # (reviewed, merged code) and manually dispatched acceptance runs on main. PR runs,
+      # including forks, and acceptance dispatches from other refs could upload fabricated artifacts.
+      - name: Download recent harness artifacts from trusted runs
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          HISTORY_DIR: artifacts/harness-history
+        run: |
+          mkdir -p "$HISTORY_DIR/downloads"
+          sources='{}'
+          collect() {
+            workflow=$1; shift
+            listed=0; downloaded=0; without_artifacts=0; failed=0; list_ok=true
+            if ! ids=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow "$workflow" \
+                --status completed --limit 30 "$@" --json databaseId --jq '.[].databaseId'); then
+              list_ok=false; ids=""
+              echo "::warning::Could not list $workflow runs; history from it is missing."
+            fi
+            for run_id in $ids; do
+              listed=$((listed + 1))
+              if err=$(gh run download "$run_id" --repo "$GITHUB_REPOSITORY" \
+                  --pattern 'harness-*-artifacts' --dir "$HISTORY_DIR/downloads/$run_id" 2>&1); then
+                downloaded=$((downloaded + 1))
+              elif printf '%s' "$err" | grep -qi 'no valid artifacts'; then
+                without_artifacts=$((without_artifacts + 1))
+              else
+                failed=$((failed + 1))
+                echo "::warning::Could not download harness artifacts from $workflow run $run_id."
+              fi
+            done
+            sources=$(jq -c --arg w "$workflow" --argjson ok "$list_ok" \
+              --argjson l "$listed" --argjson d "$downloaded" \
+              --argjson n "$without_artifacts" --argjson f "$failed" \
+              '.[$w] = {list_ok: $ok, runs_listed: $l, downloaded: $d, without_artifacts: $n, failed: $f}' \
+              <<<"$sources")
+          }
+          collect ci.yml --branch main --event push
+          collect acceptance.yml --branch main --event workflow_dispatch
+          find "$HISTORY_DIR/downloads" -name 'harness-*.json' -exec mv -n {} "$HISTORY_DIR/" \;
+          rm -rf "$HISTORY_DIR/downloads"
+          jq -n --argjson s "$sources" '{sources: $s}' > artifacts/harness-history-sources.json
+          cat artifacts/harness-history-sources.json
+
+      # Langfuse secrets reach this workflow only on manual dispatch of main; scheduled runs stay credential-free.
+      # This run's own telemetry goes to a separate directory so it is not counted as history.
+      - name: Run deterministic harness and agent evaluations
+        env:
+          HARNESS_ARTIFACT_DIR: artifacts/harness-current
+          HARNESS_LANGFUSE_PUBLIC_KEY: ${{ github.event_name == 'workflow_dispatch' && secrets.HARNESS_LANGFUSE_PUBLIC_KEY || '' }}
+          HARNESS_LANGFUSE_SECRET_KEY: ${{ github.event_name == 'workflow_dispatch' && secrets.HARNESS_LANGFUSE_SECRET_KEY || '' }}
+          HARNESS_LANGFUSE_BASE_URL: ${{ github.event_name == 'workflow_dispatch' && secrets.HARNESS_LANGFUSE_BASE_URL || '' }}
+        run: make evaluate-fast
+
+      - name: Aggregate harness and GitHub PR/CI metrics (reporting only)
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          uv run --locked --no-sync python scripts/harness_metrics.py \
+            --artifacts-dir artifacts/harness-history \
+            --history-manifest artifacts/harness-history-sources.json \
+            --cases evals/harness_cases.json \
+            --output artifacts/harness-metrics-summary.json
+
+      - name: Upload historical harness metrics summary
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: harness-metrics-summary
+          path: artifacts/harness-metrics-summary.json
+          if-no-files-found: ignore

@@ -1,0 +1,28 @@
+#!/usr/bin/env sh
+set -eu
+
+# Never let uv download an interpreter or packages from a hook.
+export UV_OFFLINE=1
+
+if [ ! -d .venv ]; then
+  echo "pre-push: no synchronized environment; run 'make bootstrap' first." >&2
+  exit 1
+fi
+
+# These checks run on the current checkout, not on the pushed commits, so say when they differ.
+head=$(git rev-parse HEAD)
+while read -r local_ref local_sha remote_ref remote_sha; do
+  case "$local_sha" in
+    *[!0]*) ;;
+    *) continue ;;
+  esac
+  if [ "$local_sha" != "$head" ]; then
+    echo "pre-push: warning: pushing $local_ref ($local_sha), but checks run on the current checkout ($head)." >&2
+  fi
+done
+if [ -n "$(git status --porcelain --untracked-files=no)" ]; then
+  echo "pre-push: warning: uncommitted changes are included in these checks." >&2
+fi
+
+echo "Running offline pre-push checks..."
+uv run --locked --no-sync python scripts/harness_run.py --stage hook --command "hook pre-push" --no-langfuse -- make check-fast
