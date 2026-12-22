@@ -67,7 +67,7 @@ make evaluate
 
 ## Reviews
 
-Reviews land on Entire trails for `et/clientrescue/sql-agent`. GitHub pull requests on `epatyukova/sql-agent` are only for CI. See `AGENTS.md` for the remote and confirmation rules.
+Reviews land on Entire trails for `et/clientrescue/sql-agent`. GitHub pull requests on `epatyukova/sql-agent` are only for CI, and GitHub `main` stays blocked by branch protection. Agents must get explicit authorization before pushing to GitHub. See `AGENTS.md` for the remote and confirmation rules.
 
 ## Entire session tracking
 

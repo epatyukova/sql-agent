@@ -44,3 +44,12 @@ def test_agents_document_entire_trails_as_the_review_path() -> None:
     pr_command = (REPO_ROOT / ".cursor" / "commands" / "pr.md").read_text(encoding="utf-8")
     assert "Entire trail" in pr_command
     assert "only for CI" in pr_command
+
+    protection = (REPO_ROOT / ".github" / "BRANCH_PROTECTION.md").read_text(encoding="utf-8")
+    assert "pull request required" in protection
+    assert "at least one approval" in protection
+    assert "stale approvals dismissed" in protection
+    assert "conversations resolved before merge" in protection
+    assert "branch protection" in agents.lower()
+    assert "explicit authorization" in agents.lower()
+    assert "otherwise push the same commits" not in agents

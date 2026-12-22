@@ -39,7 +39,7 @@ The project uses `uv` and requires both `pyproject.toml` and `uv.lock`. When dep
 ## Remotes and reviews
 - `origin` is the Entire repository `et/clientrescue/sql-agent`. Entire `main` is the default branch for review and merge.
 - Open reviews as Entire trails with `entire trail create`. Do not open a GitHub pull request as the review.
-- GitHub `epatyukova/sql-agent` is the CI backend only. After a trail exists, create or link a GitHub pull request so the existing GitHub checks can run. Prefer `entire trail ci-pr` when that command supports this repository; otherwise push the same commits to `https://github.com/epatyukova/sql-agent.git` and open a pull request whose title or body marks it CI-only.
+- GitHub `epatyukova/sql-agent` is the CI backend only. After a trail exists, create or link a GitHub pull request so the existing GitHub checks can run. Prefer `entire trail ci-pr` when that command supports this repository. If that command is unavailable, stop and ask the user for explicit authorization before pushing to `https://github.com/epatyukova/sql-agent.git`. Never push to GitHub without that confirmation. Create a GitHub pull request only from an existing trail, and only when GitHub `main` remains blocked by branch protection.
 - Before merging into `main`, publishing a branch, or opening a review, confirm with the user whether the change stays local or should be pushed and submitted for review.
 - A local merge into `main` is not a published review. Report the trail URL, and the CI pull request URL when one exists.
 
