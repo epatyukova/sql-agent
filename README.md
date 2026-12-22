@@ -12,6 +12,8 @@ A local, read-only, multi-turn terminal SQL agent for the Pagila DVD rental data
 ollama pull qwen2.5-coder:3b
 ```
 
+- Optional: the Entire CLI, installed from the [official Entire installation guide](https://docs.entire.com/cli/installation)
+
 ## Quick Start
 
 1. Bootstrap dependencies and local git hooks:
@@ -62,6 +64,34 @@ Run the behavioral evaluation suite (`evals/cases.json`) against the local Pagil
 ```bash
 make evaluate
 ```
+
+## Entire session tracking
+
+Entire is present in this repository as optional developer tooling. Shared settings keep it off until a contributor opts in:
+
+- `.entire/settings.json` sets `enabled` and `telemetry` to `false`, so cloning the repo does not start session capture or anonymous CLI analytics.
+- Checkpoint storage uses Entire's default `git-refs` backend. Entire's docs say those refs are pushed with `git push` by default, so the shared settings also set `strategy_options.push_sessions` to `false`. Checkpoints then stay on the machine that captured them.
+- Personal overrides belong in `.entire/settings.local.json`, which `.entire/.gitignore` already excludes from Git.
+
+To enable Entire only for your clone, create `.entire/settings.local.json`:
+
+```json
+{
+  "enabled": true,
+  "telemetry": false
+}
+```
+
+Leave `push_sessions` off unless you explicitly want checkpoint refs uploaded.
+
+Cursor hooks in `.cursor/hooks.json` resolve `entire` from `PATH` and skip cleanly when the CLI is absent. That matches Entire's generated hook style. A pinned absolute path would be machine-specific, and a version check would not stop a shadowed binary. Install the CLI only from a trusted source, then confirm the binary your shell will run:
+
+```bash
+command -v entire
+entire version
+```
+
+`entire version` should print an `Entire CLI` release line. If `command -v entire` points at an unexpected path, fix `PATH` before enabling Entire.
 
 ## Verification Commands
 
