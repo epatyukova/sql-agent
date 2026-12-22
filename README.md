@@ -63,6 +63,25 @@ Run the behavioral evaluation suite (`evals/cases.json`) against the local Pagil
 make evaluate
 ```
 
+## Entire session tracking
+
+Entire is present in this repository as optional developer tooling. Shared settings keep it off until a contributor opts in:
+
+- `.entire/settings.json` sets `enabled` and `telemetry` to `false`, so cloning the repo does not start session capture or anonymous CLI analytics.
+- Checkpoint storage uses Entire's default `git-refs` backend. Entire's docs say those refs are pushed with `git push` by default, so the shared settings also set `strategy_options.push_sessions` to `false`. Checkpoints then stay on the machine that captured them.
+- Personal overrides belong in `.entire/settings.local.json`, which `.entire/.gitignore` already excludes from Git.
+
+To enable Entire only for your clone, create `.entire/settings.local.json`:
+
+```json
+{
+  "enabled": true,
+  "telemetry": false
+}
+```
+
+Leave `push_sessions` off unless you explicitly want checkpoint refs uploaded. Install the `entire` CLI from a trusted source before enabling it; Cursor hooks run whichever `entire` binary is first on `PATH`.
+
 ## Verification Commands
 
 - Fast local checks (formatting, lint, mypy, unit tests): `make check-fast`

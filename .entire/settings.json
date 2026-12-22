@@ -1,9 +1,12 @@
 {
-  "enabled": true,
-  "telemetry": true,
+  "enabled": false,
+  "telemetry": false,
   "checkpoints": {
     "primary": {
       "type": "git-refs"
     }
+  },
+  "strategy_options": {
+    "push_sessions": false
   }
 }
