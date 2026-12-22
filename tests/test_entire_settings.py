@@ -18,3 +18,12 @@ def test_entire_gitignore_keeps_local_developer_settings_untracked() -> None:
     ignored = (REPO_ROOT / ".entire" / ".gitignore").read_text(encoding="utf-8").splitlines()
 
     assert "settings.local.json" in ignored
+
+
+def test_readme_documents_trusted_entire_cli_on_path() -> None:
+    readme = (REPO_ROOT / "README.md").read_text(encoding="utf-8")
+
+    assert "https://docs.entire.com/cli/installation" in readme
+    assert "entire version" in readme
+    assert "PATH" in readme
+    assert "trusted" in readme.lower()

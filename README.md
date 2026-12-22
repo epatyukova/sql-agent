@@ -12,6 +12,8 @@ A local, read-only, multi-turn terminal SQL agent for the Pagila DVD rental data
 ollama pull qwen2.5-coder:3b
 ```
 
+- Optional: the Entire CLI, installed from the [official Entire installation guide](https://docs.entire.com/cli/installation)
+
 ## Quick Start
 
 1. Bootstrap dependencies and local git hooks:
@@ -80,7 +82,16 @@ To enable Entire only for your clone, create `.entire/settings.local.json`:
 }
 ```
 
-Leave `push_sessions` off unless you explicitly want checkpoint refs uploaded. Install the `entire` CLI from a trusted source before enabling it; Cursor hooks run whichever `entire` binary is first on `PATH`.
+Leave `push_sessions` off unless you explicitly want checkpoint refs uploaded.
+
+Cursor hooks in `.cursor/hooks.json` resolve `entire` from `PATH` and skip cleanly when the CLI is absent. That matches Entire's generated hook style. A pinned absolute path would be machine-specific, and a version check would not stop a shadowed binary. Install the CLI only from a trusted source, then confirm the binary your shell will run:
+
+```bash
+command -v entire
+entire version
+```
+
+`entire version` should print an `Entire CLI` release line. If `command -v entire` points at an unexpected path, fix `PATH` before enabling Entire.
 
 ## Verification Commands
 
