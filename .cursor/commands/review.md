@@ -1,8 +1,8 @@
 # /review
 
-Review the current branch against `main` without modifying files.
+Review the current branch against Entire `origin/main` without modifying files.
 
-1. Inspect `git status`, `git diff main...HEAD`, and the relevant plan under `.cursor/plans/`.
+1. Inspect `git status`, `git diff origin/main...HEAD`, and the relevant plan under `.cursor/plans/`.
 2. Run the narrowest relevant tests, then `make ci` when the change is broad enough.
 3. Check the project review criteria below.
 4. Report findings ordered by severity with file paths and line numbers.

@@ -32,13 +32,15 @@ def test_readme_documents_trusted_entire_cli_on_path() -> None:
 def test_agents_document_entire_trails_as_the_review_path() -> None:
     agents = (REPO_ROOT / "AGENTS.md").read_text(encoding="utf-8")
 
-    assert "origin" in agents
-    assert "Entire" in agents
-    assert "trail" in agents.lower()
-    assert "GitHub" in agents
-    assert "CI" in agents
+    assert "et/clientrescue/sql-agent" in agents
+    assert "entire trail create" in agents
+    assert "CI backend only" in agents
     assert "confirm" in agents.lower()
 
     readme = (REPO_ROOT / "README.md").read_text(encoding="utf-8")
     assert "Entire trails" in readme
-    assert "CI" in readme
+    assert "only for CI" in readme
+
+    pr_command = (REPO_ROOT / ".cursor" / "commands" / "pr.md").read_text(encoding="utf-8")
+    assert "Entire trail" in pr_command
+    assert "only for CI" in pr_command
