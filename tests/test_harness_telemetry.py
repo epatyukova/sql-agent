@@ -711,7 +711,16 @@ def _clean_git_env(monkeypatch: pytest.MonkeyPatch) -> None:
 
 def _git(repo: Path, *args: str) -> str:
     return subprocess.run(
-        ["git", "-c", "user.email=t@example.com", "-c", "user.name=T", *args],
+        [
+            "git",
+            "-c",
+            "user.email=t@example.com",
+            "-c",
+            "user.name=T",
+            "-c",
+            f"core.hooksPath={os.devnull}",
+            *args,
+        ],
         cwd=repo,
         check=True,
         capture_output=True,
@@ -821,6 +830,7 @@ def test_collect_diff_stats_reports_clean_diffs_as_zero_and_uses_ci_range(
     monkeypatch.delenv("HARNESS_DIFF_BASE", raising=False)
     monkeypatch.delenv("HARNESS_DIFF_HEAD", raising=False)
     _git(tmp_path, "init", "-q", "-b", "main")
+    _git(tmp_path, "config", "core.hooksPath", os.devnull)
     (tmp_path / "a.txt").write_text("one\n", encoding="utf-8")
     _git(tmp_path, "add", "a.txt")
     _git(tmp_path, "commit", "-q", "--no-gpg-sign", "-m", "base")
@@ -836,6 +846,21 @@ def test_collect_diff_stats_reports_clean_diffs_as_zero_and_uses_ci_range(
     monkeypatch.setenv("HARNESS_DIFF_BASE", "0" * 40)
     assert ht.collect_diff_stats(tmp_path) == (0, 0, 0)
     assert ht.collect_diff_stats(tmp_path / "missing") == (None, None, None)
+
+
+def test_harness_git_setup_isolates_commits_from_default_hooks(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _clean_git_env(monkeypatch)
+    _git(tmp_path, "init", "-q", "-b", "main")
+    _git(tmp_path, "config", "core.hooksPath", os.devnull)
+    hook = tmp_path / ".git" / "hooks" / "pre-commit"
+    hook.write_text("#!/bin/sh\necho test repo ran a git hook >&2\nexit 1\n", encoding="utf-8")
+    hook.chmod(0o755)
+    (tmp_path / "a.txt").write_text("one\n", encoding="utf-8")
+    _git(tmp_path, "add", "a.txt")
+    _git(tmp_path, "commit", "-q", "--no-gpg-sign", "-m", "hooks-disabled")
 
 
 def test_harness_langfuse_client_never_inherits_the_runtime_host(
