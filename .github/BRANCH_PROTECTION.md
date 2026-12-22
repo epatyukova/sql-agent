@@ -12,4 +12,6 @@ The following protection must be configured on `main` in GitHub repository setti
 - direct pushes restricted
 - required branch up to date before merge, if CI cost is acceptable
 
-Verification: repository maintainers must verify these settings in GitHub at each release and after repository admin or workflow changes.
+Entire trail gates are an additional requirement for review on `et/clientrescue/sql-agent`. They do not replace these GitHub protections. GitHub `main` must remain blocked by branch protection until the pull request, approval, conversation, and required-check rules above pass.
+
+Verification: repository maintainers must verify these GitHub settings, and the corresponding Entire trail gates, at each release and after repository admin or workflow changes.

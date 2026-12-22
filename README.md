@@ -65,6 +65,10 @@ Run the behavioral evaluation suite (`evals/cases.json`) against the local Pagil
 make evaluate
 ```
 
+## Reviews
+
+Reviews land on Entire trails for `et/clientrescue/sql-agent`. GitHub pull requests on `epatyukova/sql-agent` are only for CI, and GitHub `main` stays blocked by branch protection. Agents must get explicit authorization before pushing to GitHub. See `AGENTS.md` for the remote and confirmation rules.
+
 ## Entire session tracking
 
 Entire is present in this repository as optional developer tooling. Shared settings keep it off until a contributor opts in:

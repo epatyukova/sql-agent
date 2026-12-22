@@ -17,7 +17,7 @@ This repository includes a lightweight development harness for building the SQL 
 - `AGENTS.md` — short repository map and development conventions.
 - `.cursor/rules/` — persistent project and testing rules.
 - `.cursor/commands/` — reusable `/test`, `/tdd`, `/evaluate`, and `/checkpoint` workflows.
-- `.cursor/commands/review.md` and `.cursor/commands/pr.md` — independent review and PR-summary workflows that do not mutate or publish changes.
+- `.cursor/commands/review.md` and `.cursor/commands/pr.md` — independent review and trail-summary workflows that do not mutate or publish changes.
 - `.github/workflows/codeql.yml` — CodeQL analysis for Python on pull requests, pushes to `main`, and a weekly schedule.
 - `.github/workflows/pr-review.yml` — required, non-mutating PR gate that runs the deterministic risk scanner in `scripts/review_diff.py`, loaded from the base branch so a PR cannot change the rules applied to itself. Tests and audits stay in `ci.yml` and `security.yml`.
 - `scripts/review_diff.py` — changed-line checks for unsafe SQL, write statements, secret exposure, direct Langfuse imports, and missing tests.

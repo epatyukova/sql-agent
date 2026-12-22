@@ -36,6 +36,13 @@ The project uses `uv` and requires both `pyproject.toml` and `uv.lock`. When dep
 - Stay on the current branch for follow-up work on the same change. Before switching branches, check `git status` and preserve unrelated uncommitted changes; use a separate worktree if needed.
 - When submitting work for review, target the default branch unless the change depends on an unmerged branch. Run the relevant checks before requesting review, and do not force-push shared branches.
 
+## Remotes and reviews
+- `origin` is the Entire repository `et/clientrescue/sql-agent`. Entire `main` is the default branch for review and merge.
+- Open reviews as Entire trails with `entire trail create`. Do not open a GitHub pull request as the review.
+- GitHub `epatyukova/sql-agent` is the CI backend only. After a trail exists, create or link a GitHub pull request so the existing GitHub checks can run. Prefer `entire trail ci-pr` when that command supports this repository. If that command is unavailable, stop and ask the user for explicit authorization before pushing to `https://github.com/epatyukova/sql-agent.git`. Never push to GitHub without that confirmation. Create a GitHub pull request only from an existing trail, and only when GitHub `main` remains blocked by branch protection.
+- Before merging into `main`, publishing a branch, or opening a review, confirm with the user whether the change stays local or should be pushed and submitted for review.
+- A local merge into `main` is not a published review. Report the trail URL, and the CI pull request URL when one exists.
+
 ## Planning and decision history
 
 - Keep bounded plans only under Cursor's native `.cursor/plans/` directory. Do not create or maintain a second plan directory under `.harness/`.
@@ -54,7 +61,7 @@ The project uses `uv` and requires both `pyproject.toml` and `uv.lock`. When dep
 ## Verifying your work
 
 - Use `/tdd` for new behavior, `/evaluate` for agent behavior, and `/checkpoint` before handing off interrupted work.
-- Use `/review` for an independent diff review and `/pr` to prepare a PR summary; neither command commits, pushes, or creates a PR without explicit authorization.
+- Use `/review` for an independent diff review and `/pr` to prepare a review summary; neither command commits, pushes, or creates a trail or pull request without explicit authorization.
 - Record exact commands and observed results. Never claim a check passed unless it was run.
 
 ## Review policy
@@ -72,4 +79,5 @@ The project uses `uv` and requires both `pyproject.toml` and `uv.lock`. When dep
 ## Things AGENTS get wrong
 - Do not run `uv run --no-sync` before `pyproject.toml`, `uv.lock`, and the synchronized environment exist.
 - Do not bypass `--locked` or regenerate `uv.lock` as an incidental side effect of a check.
+- Do not treat GitHub as the review forge. `gh` talks to GitHub, `origin` is Entire, and a missing GitHub pull request does not mean the trail is missing.
 - Do not add `import langfuse` or `from langfuse import ...` outside the resilient adapters. The PR review runs `python "$TRUSTED_DIR/review_diff.py" --base "$BASE_REF" --head "$HEAD_REF"`, with `review_diff.py` loaded from the base branch, and fails the line with `Langfuse must be accessed through the resilient telemetry adapter`. That check currently flags `scripts/harness_telemetry.py` (`from langfuse import Langfuse`) and `tests/test_harness_telemetry.py` (`import langfuse`) whenever those lines are part of the diff and the base reviewer does not already allow them. Keep the SDK import lazy and inside `try`/`except` in `src/sql_agent/telemetry.py` and `scripts/harness_telemetry.py` only. Call `Telemetry` or `HarnessTelemetry` from every other module. A same-PR edit to `ALLOWED_LANGFUSE_MODULES` does not clear the error, because CI applies the base branch's reviewer to the PR. Land an allowlist change on the default branch in a diff that adds no Langfuse import, then rebase, before adding a new import line.
