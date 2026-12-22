@@ -66,6 +66,11 @@ def _telemetry_disabled() -> bool:
     return os.getenv("HARNESS_TELEMETRY", "1").strip() == "0"
 
 
+def _running_under_pytest() -> bool:
+    """True while pytest is executing a test, including harness_run.main() calls."""
+    return bool(os.getenv("PYTEST_CURRENT_TEST"))
+
+
 def run_instrumented(
     *,
     stage: str,
@@ -161,8 +166,12 @@ def run_instrumented(
         )
 
         if not no_langfuse and stage != "hook" and not redacted:
-            reporter = telemetry if telemetry is not None else HarnessTelemetry()
-            reporter.record_run(event)
+            # Injected fakes stay available to unit tests. Ambient credentials must
+            # not construct a live client while pytest is running.
+            if telemetry is not None:
+                telemetry.record_run(event)
+            elif not _running_under_pytest():
+                HarnessTelemetry().record_run(event)
     except Exception:
         # Telemetry or artifact errors must never alter the wrapped command exit code.
         return exit_code
