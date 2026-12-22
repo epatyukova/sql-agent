@@ -761,6 +761,46 @@ def test_harness_run_runs_command_without_telemetry_on_bad_options_or_dry_run(
     assert len(list(tmp_path.glob("harness-*.json"))) == 1
 
 
+def test_harness_run_does_not_publish_langfuse_during_pytest(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Pytest must not emit live coding-harness-run traces, even with credentials set."""
+    hr = _load_script("harness_run")
+    monkeypatch.delenv("HARNESS_TELEMETRY", raising=False)
+    monkeypatch.setenv("HARNESS_LANGFUSE_PUBLIC_KEY", "pk-ambient-harness-test")
+    monkeypatch.setenv("HARNESS_LANGFUSE_SECRET_KEY", "sk-ambient-harness-test")
+    monkeypatch.setenv("HARNESS_LANGFUSE_BASE_URL", "https://langfuse.example.test")
+    monkeypatch.setenv("MAKEFLAGS", " --no-print-directory")
+
+    constructed: list[dict[str, Any]] = []
+
+    class _ForbiddenLangfuse:
+        def __init__(self, *args: Any, **kwargs: Any) -> None:
+            constructed.append(kwargs)
+            raise AssertionError("unit tests must not construct a live Langfuse client")
+
+    monkeypatch.setattr("langfuse.Langfuse", _ForbiddenLangfuse)
+
+    exit_five = [sys.executable, "-c", "import sys; sys.exit(5)"]
+    rc = hr.main(
+        [
+            "--stage",
+            "ci",
+            "--command",
+            "make ci",
+            "--artifact-dir",
+            str(tmp_path),
+            "--",
+            *exit_five,
+        ]
+    )
+
+    assert rc == 5
+    assert constructed == []
+    assert len(list(tmp_path.glob("harness-*.json"))) == 1
+
+
 def test_review_summary_write_failure_does_not_change_the_review(
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],
