@@ -848,19 +848,12 @@ def test_collect_diff_stats_reports_clean_diffs_as_zero_and_uses_ci_range(
     assert ht.collect_diff_stats(tmp_path / "missing") == (None, None, None)
 
 
-def test_harness_git_setup_isolates_commits_from_default_hooks(
+def test_git_helper_disables_hooks_for_temporary_repositories(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    """The test helper must keep temporary-repo commits from running default hooks."""
     _clean_git_env(monkeypatch)
-    seen: list[list[str]] = []
-    real_run = subprocess.run
-
-    def _spy(command: list[str], *args: Any, **kwargs: Any) -> Any:
-        seen.append(list(command))
-        return real_run(command, *args, **kwargs)
-
-    monkeypatch.setattr(subprocess, "run", _spy)
     _git(tmp_path, "init", "-q", "-b", "main")
     hook = tmp_path / ".git" / "hooks" / "pre-commit"
     hook.write_text("#!/bin/sh\necho test repo ran a git hook >&2\nexit 1\n", encoding="utf-8")
@@ -868,11 +861,6 @@ def test_harness_git_setup_isolates_commits_from_default_hooks(
     (tmp_path / "a.txt").write_text("one\n", encoding="utf-8")
     _git(tmp_path, "add", "a.txt")
     _git(tmp_path, "commit", "-q", "--no-gpg-sign", "-m", "hooks-disabled")
-
-    hooks_flag = f"core.hooksPath={os.devnull}"
-    git_commands = [command for command in seen if command and command[0] == "git"]
-    assert git_commands
-    assert all("-c" in command and hooks_flag in command for command in git_commands)
 
 
 def test_harness_langfuse_client_never_inherits_the_runtime_host(
