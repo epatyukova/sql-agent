@@ -31,7 +31,12 @@ def _load_script(name: str) -> Any:
 
 
 def _git(repo: Path, *args: str) -> None:
-    subprocess.run(["git", *args], cwd=repo, check=True, capture_output=True)
+    subprocess.run(
+        ["git", "-c", f"core.hooksPath={os.devnull}", *args],
+        cwd=repo,
+        check=True,
+        capture_output=True,
+    )
 
 
 @pytest.fixture
@@ -44,6 +49,7 @@ def git_repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.setenv("GIT_CONFIG_GLOBAL", os.devnull)
     monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
     _git(tmp_path, "init", "-q", "-b", "main")
+    _git(tmp_path, "config", "core.hooksPath", os.devnull)
     _git(tmp_path, "config", "user.email", "test@example.com")
     _git(tmp_path, "config", "user.name", "Test")
     _git(tmp_path, "config", "commit.gpgsign", "false")
@@ -226,7 +232,12 @@ def test_review_diff_reads_real_git_changes_robustly(git_repo: Path) -> None:
 
 
 def _git_out(repo: Path, *args: str | bytes) -> bytes:
-    return subprocess.run(["git", *args], cwd=repo, check=True, capture_output=True).stdout
+    return subprocess.run(
+        ["git", "-c", f"core.hooksPath={os.devnull}", *args],
+        cwd=repo,
+        check=True,
+        capture_output=True,
+    ).stdout
 
 
 def test_check_staged_blocks_forbidden_paths_and_allows_safe_paths() -> None:
@@ -382,3 +393,22 @@ def test_git_hooks_use_the_locked_project_interpreter() -> None:
         body = (hooks_dir / hook).read_text(encoding="utf-8")
         assert "uv run --locked --no-sync python scripts/" in body
         assert "python3 " not in body
+
+
+def test_git_repo_setup_isolates_commits_from_default_and_project_hooks(
+    git_repo: Path,
+) -> None:
+    hook = git_repo / ".git" / "hooks" / "pre-commit"
+    hook.write_text("#!/bin/sh\necho test repo ran a git hook >&2\nexit 1\n", encoding="utf-8")
+    hook.chmod(0o755)
+    project_hooks = git_repo / ".githooks"
+    project_hooks.mkdir()
+    project_hook = project_hooks / "pre-commit"
+    project_hook.write_text(
+        "#!/bin/sh\necho test repo ran a project hook >&2\nexit 1\n",
+        encoding="utf-8",
+    )
+    project_hook.chmod(0o755)
+    (git_repo / "after-setup.txt").write_text("ok\n", encoding="utf-8")
+    _git(git_repo, "add", "after-setup.txt")
+    _git(git_repo, "commit", "-q", "-m", "hooks-disabled")
